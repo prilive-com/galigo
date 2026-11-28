@@ -85,10 +85,12 @@ func docCodeBlocks(fset *token.FileSet, file *ast.File) []docHit {
 }
 
 // skipDocDir reports whether the walk leaves out the directory at path: the
-// directories the go tool leaves out of ./... (vendor, testdata, names that
-// start with "." or "_", and nested modules, which hold a go.mod file).
+// directories the go tool leaves out of ./... (testdata, names that start with
+// "." or "_", directories below a vendor directory, and nested modules, which
+// hold a go.mod file). A vendor directory's own Go files are a package that
+// ./... builds (cmd/internal/pkgpattern), so they are walked.
 func skipDocDir(path, name string) bool {
-	if name == "vendor" || name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+	if name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || filepath.Base(filepath.Dir(path)) == "vendor" {
 		return true
 	}
 	info, err := os.Stat(filepath.Join(path, "go.mod"))
@@ -161,12 +163,22 @@ func docWalkCoverage(files []string) error {
 
 // examplesWithOutput returns each Example in files that has an output comment,
 // as "Example<Name> (file:line)": go test runs exactly those (go/doc decides).
+// The line is the Example function's (ex.Code can be the whole file).
 func examplesWithOutput(fset *token.FileSet, files []*ast.File) []string {
 	var names []string
-	for _, ex := range doc.Examples(files...) {
-		if ex.Output != "" || ex.EmptyOutput {
-			pos := fset.PositionFor(ex.Code.Pos(), false)
-			names = append(names, fmt.Sprintf("Example%s (%s:%d)", ex.Name, filepath.ToSlash(pos.Filename), pos.Line))
+	for _, f := range files {
+		for _, ex := range doc.Examples(f) {
+			if ex.Output == "" && !ex.EmptyOutput {
+				continue
+			}
+			pos := f.Pos()
+			for _, d := range f.Decls {
+				if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "Example"+ex.Name {
+					pos = fd.Pos()
+				}
+			}
+			p := fset.PositionFor(pos, false)
+			names = append(names, fmt.Sprintf("Example%s (%s:%d)", ex.Name, filepath.ToSlash(p.Filename), p.Line))
 		}
 	}
 	return names
@@ -308,23 +320,25 @@ func TestDocCodeBlocksInTreeSkips(t *testing.T) {
 	const block = "// Package x does x.\n//\n//\tcode()\npackage x\n"
 	const test = "package x\n"
 	root := writeTree(t, map[string]string{
-		"a.go":             block,
-		"sub/a.go":         block,
-		"vendor/a.go":      block,
-		"x/vendor/a.go":    block,
-		"testdata/a.go":    block,
-		".x/a.go":          block,
-		"_x/a.go":          block,
-		"nested/go.mod":    "module nested\n",
-		"nested/a.go":      block,
-		"m/go.mod/":        "",
-		"m/a.go":           block,
-		"a_test.go":        block,
-		"sub/b_test.go":    test,
-		"vendor/v_test.go": test,
-		"nested/n_test.go": test,
-		"notgo.txt":        "not Go",
-		"tag/a.go":         "//go:build ignore\n\n" + block,
+		"a.go":               block,
+		"sub/a.go":           block,
+		"vendor/a.go":        block,
+		"x/vendor/a.go":      block,
+		"vendor/v/a.go":      block,
+		"x/vendor/y/a.go":    block,
+		"testdata/a.go":      block,
+		".x/a.go":            block,
+		"_x/a.go":            block,
+		"nested/go.mod":      "module nested\n",
+		"nested/a.go":        block,
+		"m/go.mod/":          "",
+		"m/a.go":             block,
+		"a_test.go":          block,
+		"sub/b_test.go":      test,
+		"vendor/v/v_test.go": test,
+		"nested/n_test.go":   test,
+		"notgo.txt":          "not Go",
+		"tag/a.go":           "//go:build ignore\n\n" + block,
 	})
 	hits, files, err := docCodeBlocksInTree(root)
 	require.NoError(t, err)
@@ -338,8 +352,10 @@ func TestDocCodeBlocksInTreeSkips(t *testing.T) {
 	}{
 		{"root-file", "a.go", true},
 		{"sub-file", "sub/a.go", true},
-		{"vendor", "vendor/a.go", false},
-		{"nested-vendor", "x/vendor/a.go", false},
+		{"vendor-package", "vendor/a.go", true},
+		{"vendor-sub", "vendor/v/a.go", false},
+		{"nested-vendor-package", "x/vendor/a.go", true},
+		{"nested-vendor-sub", "x/vendor/y/a.go", false},
 		{"testdata", "testdata/a.go", false},
 		{"dot-dir", ".x/a.go", false},
 		{"underscore-dir", "_x/a.go", false},
@@ -414,14 +430,16 @@ func TestExamplesWithOutput(t *testing.T) {
 		name string
 		body string
 		want string // prefix of the one result; "" means no result
+		line int    // the line of the Example function in real.go
 	}{
-		{"output", "func ExampleA() {\n\t// Output: x\n}\n", "ExampleA ("},
-		{"lower-case", "func ExampleA() {\n\t// output: x\n}\n", "ExampleA ("},
-		{"unordered", "func ExampleA() {\n\t// Unordered output: x\n}\n", "ExampleA ("},
-		{"empty", "func ExampleA() {\n\t// Output:\n}\n", "ExampleA ("},
-		{"block-comment", "func ExampleA() {\n\t/* Output: x */\n}\n", "ExampleA ("},
-		{"no-marker", "func ExampleA() {\n\tprintln(\"// Output: literal text\")\n}\n", ""},
-		{"package-example", "func Example() {\n\t// Output: x\n}\n", "Example ("},
+		{"output", "func ExampleA() {\n\t// Output: x\n}\n", "ExampleA (", 3},
+		{"lower-case", "func ExampleA() {\n\t// output: x\n}\n", "ExampleA (", 3},
+		{"unordered", "func ExampleA() {\n\t// Unordered output: x\n}\n", "ExampleA (", 3},
+		{"empty", "func ExampleA() {\n\t// Output:\n}\n", "ExampleA (", 3},
+		{"block-comment", "func ExampleA() {\n\t/* Output: x */\n}\n", "ExampleA (", 3},
+		{"no-marker", "func ExampleA() {\n\tprintln(\"// Output: literal text\")\n}\n", "", 0},
+		{"package-example", "func Example() {\n\t// Output: x\n}\n", "Example (", 3},
+		{"with-helper", "func helper() {}\n\nfunc ExampleA() {\n\t// Output: x\n}\n", "ExampleA (", 5},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fset, f := parseFixture(t, "package p_test\n\n"+tt.body)
@@ -432,7 +450,7 @@ func TestExamplesWithOutput(t *testing.T) {
 			}
 			require.Len(t, got, 1)
 			assert.True(t, strings.HasPrefix(got[0], tt.want), "got %q, want prefix %q", got[0], tt.want)
-			assert.Contains(t, got[0], "real.go:3)")
+			assert.Contains(t, got[0], fmt.Sprintf("real.go:%d)", tt.line))
 		})
 	}
 	t.Run("tree", func(t *testing.T) {

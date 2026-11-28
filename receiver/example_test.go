@@ -13,12 +13,18 @@ import (
 )
 
 // Serve the handler on your own HTTPS server; Telegram sends each update to
-// it. Read the updates from the channel you made.
+// it. Read the updates from the channel you made. The secret comes from
+// WEBHOOK_SECRET; give Telegram the same secret when you set the webhook.
 func ExampleNewWebhookHandler() {
+	secret := os.Getenv("WEBHOOK_SECRET")
+	if secret == "" {
+		// An empty secret turns the check off: the handler would accept any request.
+		log.Fatal("WEBHOOK_SECRET is not set")
+	}
 	logger := slog.Default()
 	updates := make(chan tg.Update, 100)
 	cfg := receiver.DefaultConfig()
-	cfg.WebhookSecret = tg.SecretToken(os.Getenv("WEBHOOK_SECRET"))
+	cfg.WebhookSecret = tg.SecretToken(secret)
 	handler := receiver.NewWebhookHandler(logger, updates, cfg)
 	http.Handle("/webhook", handler)
 }

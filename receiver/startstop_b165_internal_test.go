@@ -171,7 +171,9 @@ func TestB165RP1PanicKeepsDoneOpen(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestB165RP1PanicKeepsDoneOpen$", "-test.count=1")
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestB165RP1PanicKeepsDoneOpen$", "-test.count=1") // #nosec G204 -- exe is this test binary; the arguments are fixed flags
 	cmd.Env = append(os.Environ(), "B165_RP1_CHILD=1")
 	out, err := cmd.CombinedOutput()
 	require.Error(t, err, "the child must exit with an error (its loop panics)")

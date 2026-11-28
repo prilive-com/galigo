@@ -69,12 +69,6 @@ func (m *MockTelegramServer) handle(w http.ResponseWriter, r *http.Request) {
 }
 
 // OnMethod registers a handler for a specific HTTP method and path.
-//
-// Example:
-//
-//	server.OnMethod("POST", "/bot123:ABC/sendMessage", func(w http.ResponseWriter, r *http.Request) {
-//	    testutil.ReplyMessage(w, 123)
-//	})
 func (m *MockTelegramServer) OnMethod(method, path string, handler http.HandlerFunc) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

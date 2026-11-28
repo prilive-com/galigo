@@ -128,7 +128,7 @@ func (c *Client) SendMessage(ctx context.Context, req SendMessageRequest) (*tg.M
 ### Documentation
 
 - Add GoDoc comments for all exported types and functions
-- Include usage examples where helpful
+- Include usage examples where helpful: put them in an `Example` function in the package's `example_test.go` (with no output comment), not in the doc comment
 
 ## Project Structure
 

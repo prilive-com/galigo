@@ -9,9 +9,5 @@
 //
 // # Usage
 //
-//	import "github.com/prilive-com/galigo/tg"
-//
-//	var msg tg.Message
-//	var err tg.APIError
-//	token := tg.SecretToken("123:ABC...")
+// Use the types directly, for example [Message], [APIError] and [SecretToken].
 package tg

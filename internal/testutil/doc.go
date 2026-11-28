@@ -5,36 +5,24 @@
 //
 // # Mock Telegram Server
 //
-// MockTelegramServer provides a mock Telegram Bot API server for testing:
-//
-//	server := testutil.NewMockServer(t)
-//	server.OnMethod("POST", "/bot"+testutil.TestToken+"/sendMessage", func(w http.ResponseWriter, r *http.Request) {
-//	    testutil.ReplyMessage(w, 123)
-//	})
-//	// Use server.BaseURL() as the API base URL
+// [NewMockServer] starts a mock Telegram Bot API server for a test.
+// [MockTelegramServer.OnMethod] registers a handler for a method and path, and
+// [MockTelegramServer.BaseURL] is the API base URL to give the client.
 //
 // # Request Capture
 //
-// All requests are automatically captured and can be inspected:
-//
-//	cap := server.LastCapture()
-//	cap.AssertMethod(t, "POST")
-//	cap.AssertJSONField(t, "chat_id", float64(123))
+// All requests are captured automatically. [MockTelegramServer.LastCapture]
+// returns the last one; check it with [Capture.AssertMethod] and
+// [Capture.AssertJSONField].
 //
 // # Fake Sleeper
 //
-// FakeSleeper records sleep calls without actually sleeping:
-//
-//	sleeper := &testutil.FakeSleeper{}
-//	// Pass to client via WithSleeper option
-//	assert.Equal(t, 2*time.Second, sleeper.LastCall())
+// [FakeSleeper] records sleep calls without sleeping.
 //
 // # Test Fixtures
 //
-// Common test data is available:
+// Common test data: [TestToken], [TestChatID], [TestUser] and [TestMessage].
 //
-//	testutil.TestToken    // Valid bot token format
-//	testutil.TestChatID   // Test chat ID
-//	testutil.TestUser()   // Test user fixture
-//	testutil.TestMessage(1, "Hello") // Test message fixture
+// The section "Test Infrastructure" of docs/testing.md has compiled examples
+// of these helpers.
 package testutil

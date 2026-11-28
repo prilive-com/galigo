@@ -5,26 +5,12 @@
 // # Modes
 //
 // Webhook mode receives updates via HTTPS webhook (Telegram pushes to your server).
-// [NewWebhookHandler] returns a [net/http.Handler]; serve it on your own HTTPS server:
-//
-//	updates := make(chan tg.Update, 100)
-//	cfg := receiver.DefaultConfig()
-//	cfg.WebhookSecret = tg.SecretToken(secret)
-//	handler := receiver.NewWebhookHandler(logger, updates, cfg)
-//	http.Handle("/webhook", handler)
+// [NewWebhookHandler] returns a [net/http.Handler]; serve it on your own HTTPS server.
+// Run go doc github.com/prilive-com/galigo/receiver ExampleNewWebhookHandler to see an example.
 //
 // Long polling mode receives updates by polling Telegram API (your server pulls).
-// [PollingClient.Start] starts polling in the background:
-//
-//	updates := make(chan tg.Update, 100)
-//	cfg := receiver.DefaultConfig()
-//	cfg.PollingTimeout = 30
-//	cfg.PollingLimit = 100
-//	poller := receiver.NewPollingClient(tg.SecretToken(token), updates, logger, cfg)
-//	if err := poller.Start(ctx); err != nil {
-//	    // handle the error
-//	}
-//	defer poller.Stop()
+// [PollingClient.Start] starts polling in the background.
+// Run go doc github.com/prilive-com/galigo/receiver ExampleNewPollingClient to see an example.
 //
 // # Features
 //

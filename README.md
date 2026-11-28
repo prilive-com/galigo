@@ -135,7 +135,7 @@ msg, err := bot.Sender().SendPoll(ctx, sender.SendPollRequest{ChatID: chatID, Qu
 
 | Component | Safe | Notes |
 |-----------|------|-------|
-| `galigo.Bot` | ✅ | Safe for concurrent use; `Stop`/`Close` not while `Start` runs, `Close` is final (docs/architecture.md, Stopping the Bot) |
+| `galigo.Bot` | ✅ | Safe for concurrent use, also `Start` with `Stop`/`Close`; `Close` is final (docs/architecture.md, Stopping the Bot) |
 | `sender.Client` | ✅ | Designed for high-concurrency |
 | `receiver.PollingClient` | ✅ | Single goroutine fetches, multiple can consume; `Stop`: see its doc |
 | `tg.Update` | ✅ | Immutable after creation |

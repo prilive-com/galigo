@@ -65,10 +65,11 @@ type PollingClient struct {
 	running           atomic.Bool
 	offset            atomic.Int64 // P1.1: Use atomic for thread-safe access
 	consecutiveErrors atomic.Int32
-	stopCh            chan struct{}
-	stopped           atomic.Bool // P1.3: Track if stopped for restart capability
-	mu                sync.Mutex  // P1.3: Protects stopCh recreation
-	wg                sync.WaitGroup
+	stopCh            chan struct{} // closed by Stop; a new one is made by the next Start after a Stop
+	stopped           atomic.Bool   // a Stop ran since stopCh was made
+	mu                sync.Mutex    // protects stopCh, done and stops
+	done              chan struct{} // closed when the current loop has exited; nil before the first loop
+	stops             uint64        // the number of Stop calls; a Start that sees it change starts no loop
 }
 
 // PollingOption configures the PollingClient.
@@ -145,8 +146,9 @@ func WithDeliveryTimeout(timeout time.Duration) PollingOption {
 // polling client passes delivery_timeout, channel_full_drop_newest, channel_full_drop_oldest or decode_error (the
 // update did not decode; the receiver keeps running). The webhook handler, which takes the callback only from
 // Config.OnUpdateDropped, passes webhook_delivery_timeout, webhook_channel_full_drop_newest,
-// webhook_channel_full_drop_oldest or webhook_decode_error. Do not call Stop from the callback, or wait there for
-// code that calls it: the callback runs on the poll goroutine, and Stop waits for that goroutine.
+// webhook_channel_full_drop_oldest or webhook_decode_error. Do not call Start, Stop or Close from the callback, or
+// wait there for code that calls them: the callback runs on the poll goroutine, and Stop (and so a Start that
+// waits for a stopping loop, and Bot.Close) waits for that goroutine.
 func WithUpdateDroppedCallback(fn func(updateID int, reason string)) PollingOption {
 	return func(c *PollingClient) {
 		c.onUpdateDropped = fn
@@ -265,15 +267,54 @@ func (c *PollingClient) Format(f fmt.State, verb rune) {
 	scrub.FormatHolder(f, verb, "receiver.PollingClient", c == nil)
 }
 
-// Start begins polling for updates.
+// Start begins polling for updates. It returns ErrAlreadyRunning if a poll loop runs or another Start has
+// reserved one.
+//
+// Start, Stop and Close may run at the same time. If a poll loop is still exiting after a Stop, Start waits until it
+// has exited (Running reports false meanwhile); only ctx ends that wait, and then Start returns ctx.Err(). A Stop
+// that runs after Start began and before Start has started the loop cancels it: Start then returns nil without a
+// loop (or the webhook-delete error). Code that runs on the poll goroutine (the OnUpdateDropped callback, a log
+// handler, the HTTP client or a circuit breaker given with the options) must not call or wait for Start.
 func (c *PollingClient) Start(ctx context.Context) error {
-	if !c.running.CompareAndSwap(false, true) {
-		return ErrAlreadyRunning
-	}
-
-	// P1.3: Support restart by recreating stopCh if previously stopped
 	c.mu.Lock()
-	if c.stopped.Load() {
+	gen := c.stops
+wait:
+	for {
+		if c.running.Load() {
+			c.mu.Unlock()
+			return ErrAlreadyRunning
+		}
+		d := c.done
+		if d == nil {
+			break
+		}
+		select {
+		case <-d:
+			break wait // the previous loop has exited
+		default:
+		}
+		// The previous loop is still exiting: wait for it outside the lock. No ctx method runs under c.mu.
+		c.mu.Unlock()
+		dn := ctx.Done()
+		select {
+		case <-d:
+		case <-dn:
+			return ctx.Err()
+		}
+		c.mu.Lock()
+		select {
+		case <-dn: // an ended ctx wins over a Stop that came during the wait
+			c.mu.Unlock()
+			return ctx.Err()
+		default:
+		}
+		if c.stops != gen {
+			c.mu.Unlock()
+			return nil
+		}
+	}
+	c.running.Store(true)
+	if c.stopped.Load() { // restart: the old loop has exited, so nothing reads stopCh now
 		c.stopCh = make(chan struct{})
 		c.stopped.Store(false)
 	}
@@ -282,15 +323,33 @@ func (c *PollingClient) Start(ctx context.Context) error {
 	if c.deleteWebhookOnStart {
 		c.logger.Info("deleting existing webhook")
 		if err := deleteWebhookAt(ctx, c.client, c.baseURL, c.token, false); err != nil {
-			c.running.Store(false)
+			c.mu.Lock()
+			if c.stops == gen { // after a Stop, running may belong to a newer Start
+				c.running.Store(false)
+			}
+			c.mu.Unlock()
 			return fmt.Errorf("failed to delete webhook: %w", err)
 		}
 	}
 
-	// P1.4: Use sync.WaitGroup.Go() for Go 1.25
-	c.wg.Go(func() {
+	c.mu.Lock()
+	if c.stops != gen { // a Stop came after this Start began: start no loop
+		c.mu.Unlock()
+		return nil
+	}
+	d := make(chan struct{})
+	c.done = d
+	go func() {
+		// As sync.WaitGroup.Go: a panicking loop does not close d, so no Stop or Start returns before the panic.
+		defer func() {
+			if x := recover(); x != nil {
+				panic(x)
+			}
+			close(d)
+		}()
 		c.pollLoop(ctx)
-	})
+	}()
+	c.mu.Unlock()
 
 	c.logger.Info("long polling started",
 		"timeout", c.timeout,
@@ -304,14 +363,16 @@ func (c *PollingClient) Start(ctx context.Context) error {
 // Stop gracefully stops the polling client. It returns after the poll loop has exited, also when another Stop
 // call is already stopping it or the loop has ended by itself.
 //
-// Stop may be called more than once and from several goroutines; each call returns after the poll loop has exited.
-// Do not call it while Start is running, do not call Start again until every Stop has returned, and do not call it
-// from code that runs on the poll goroutine (the OnUpdateDropped callback, a log handler, the HTTP client or a
-// circuit breaker given with the options), and that code must not wait for it: Stop waits for that goroutine.
+// Stop may be called more than once and from several goroutines; each call returns after the poll loop it saw
+// has exited. It may run at the same time as Start: a Start that has not yet started its loop starts none. Stop
+// does not wait for a Start call itself, so before switching to a webhook (SetWebhook), stop making new Start
+// calls, wait until every Start call has returned, then call Stop again. Do not call Stop from code that runs on
+// the poll goroutine (the OnUpdateDropped callback, a log handler, the HTTP client or a circuit breaker given with
+// the options), and that code must not wait for it: Stop waits for that goroutine.
 func (c *PollingClient) Stop() {
-	wasRunning := c.running.Swap(false)
-
 	c.mu.Lock()
+	wasRunning := c.running.Swap(false)
+	c.stops++
 	if c.stopCh != nil { // a zero-value PollingClient has none
 		select {
 		case <-c.stopCh:
@@ -321,9 +382,12 @@ func (c *PollingClient) Stop() {
 		}
 	}
 	c.stopped.Store(true)
+	d := c.done
 	c.mu.Unlock()
 
-	c.wg.Wait()
+	if d != nil {
+		<-d
+	}
 	if wasRunning {
 		c.logger.Info("long polling stopped")
 	}
@@ -353,7 +417,7 @@ func (c *PollingClient) Offset() int64 {
 }
 
 func (c *PollingClient) pollLoop(ctx context.Context) {
-	// Note: No defer c.wg.Done() needed when using wg.Go()
+	// Runs before the loop goroutine closes done; a new Start sets running only after done is closed.
 	defer c.running.Store(false)
 
 	for {

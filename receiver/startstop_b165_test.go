@@ -1,9 +1,9 @@
 package receiver_test
 
 // B-165: Start and Stop at the same time. A Stop during Start's webhook delete must leave no loop; a restart must
-// wait for a stopping loop; a stale delete result must not touch a newer Start's state. Every row runs in a
-// testing/synctest bubble on an in-memory RoundTripper (no socket, no Telegram). The B-162 helpers in
-// stop_b162_test.go are reused (b162Log, b162Go, b162Done).
+// wait for a stopping loop; a stale delete result must not touch a newer Start's state. Every row uses an in-memory
+// RoundTripper (no socket, no Telegram) and runs in a testing/synctest bubble, except S2r, which runs in real time.
+// The B-162 helpers in stop_b162_test.go are reused (b162Log, b162Go, b162Done, b162WaitReal).
 
 import (
 	"context"
@@ -604,15 +604,24 @@ func TestB165S2StressReceiver(t *testing.T) {
 				}
 			})
 		}
-		returned := b162WaitReal(&wg, 20*time.Second)
-		c.Stop()
+		if !b162WaitReal(&wg, 20*time.Second) {
+			cancel() // no other Stop here: it could hang the test goroutine as well
+			t.Fatalf("trial %d: the Start and Stop calls did not return within 20 s", trial)
+		}
+		final := b162Go(c.Stop)
+		select {
+		case <-final:
+		case <-time.After(10 * time.Second):
+			cancel()
+			t.Fatalf("trial %d: the last Stop did not return within 10 s", trial)
+		}
 		cancel()
 		rt.mu.Lock()
 		in, maxIn := rt.in, rt.maxIn
 		rt.mu.Unlock()
-		if !returned || c.Running() || in != 0 || maxIn > 1 {
-			t.Fatalf("trial %d: calls returned %v, Running %v, getUpdates in flight %d, most at once %d "+
-				"(want true, false, 0, <= 1)", trial, returned, c.Running(), in, maxIn)
+		if c.Running() || in != 0 || maxIn > 1 {
+			t.Fatalf("trial %d: Running %v, getUpdates in flight %d, most at once %d (want false, 0, <= 1)",
+				trial, c.Running(), in, maxIn)
 		}
 	}
 }

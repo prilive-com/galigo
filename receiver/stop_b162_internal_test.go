@@ -105,7 +105,7 @@ func b162iStopSignal(c *PollingClient) (closed, stopped bool) {
 		closed = true
 	default:
 	}
-	return closed, c.stopped.Load()
+	return closed, c.stopped
 }
 
 // R3: running is already false while the loop is still in its request. Stop must still close the stop channel

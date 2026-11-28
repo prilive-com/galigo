@@ -66,8 +66,8 @@ type PollingClient struct {
 	offset            atomic.Int64 // P1.1: Use atomic for thread-safe access
 	consecutiveErrors atomic.Int32
 	stopCh            chan struct{} // closed by Stop; a new one is made by the next Start after a Stop
-	stopped           atomic.Bool   // a Stop ran since stopCh was made
-	mu                sync.Mutex    // protects stopCh, done and stops
+	stopped           bool          // a Stop ran since stopCh was made
+	mu                sync.Mutex    // protects stopCh, stopped, done and stops
 	done              chan struct{} // closed when the current loop has exited; nil before the first loop
 	stops             uint64        // the number of Stop calls; a Start that sees it change starts no loop
 }
@@ -316,9 +316,9 @@ wait:
 		}
 	}
 	c.running.Store(true)
-	if c.stopped.Load() { // restart: the old loop has exited, so nothing reads stopCh now
+	if c.stopped { // restart: the old loop has exited, so nothing reads stopCh now
 		c.stopCh = make(chan struct{})
-		c.stopped.Store(false)
+		c.stopped = false
 	}
 	c.mu.Unlock()
 
@@ -384,7 +384,7 @@ func (c *PollingClient) Stop() {
 			close(c.stopCh)
 		}
 	}
-	c.stopped.Store(true)
+	c.stopped = true
 	d := c.done
 	c.mu.Unlock()
 

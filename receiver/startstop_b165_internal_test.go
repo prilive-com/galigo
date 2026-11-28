@@ -2,8 +2,9 @@ package receiver
 
 // B-165 white-box rows. b165LoopDone gives tests the current loop's done channel (it replaces c.wg.Wait). R3b
 // checks the recheck of the Start context after the wait for an old loop; RP1 checks in a child process that a
-// panicking poll loop does not close done; RG checks that a poll goroutine ended by runtime.Goexit closes it. The
-// black-box rows are in startstop_b165_test.go.
+// panicking poll loop does not close done; RG checks that a poll goroutine ended by runtime.Goexit closes it and
+// clears running; RM1 checks that Stop clears running only under c.mu. The black-box rows are in
+// startstop_b165_test.go.
 
 import (
 	"context"
@@ -190,7 +191,7 @@ func (b165GoexitRT) RoundTrip(*http.Request) (*http.Response, error) {
 }
 
 // RG: a transport (or a log handler) that calls runtime.Goexit, as t.FailNow does, ends the poll goroutine without a
-// return or a panic. done must still close, so Stop returns, and Running is false.
+// return or a panic. Running must be false before any Stop, and done must still close, so Stop returns.
 func TestB165RGGoexitClosesDone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -199,6 +200,7 @@ func TestB165RGGoexitClosesDone(t *testing.T) {
 		c.client = &http.Client{Transport: b165GoexitRT{}}
 		require.NoError(t, c.Start(ctx))
 		synctest.Wait()
+		assert.False(t, c.Running(), "Running after the poll goroutine ended, before Stop")
 		stop := b162iGo(c.Stop)
 		synctest.Wait()
 		if !b162iDone(stop) {
@@ -211,4 +213,34 @@ func TestB165RGGoexitClosesDone(t *testing.T) {
 		}
 		assert.False(t, c.Running(), "Running")
 	})
+}
+
+// RM1 (real time): while the test holds c.mu, a Stop on another goroutine must not change Running, because Stop
+// clears running under the lock (a Stop that clears it before the lock lets a racing Start reserve a second loop).
+// Running must stay true for 1000 yields; then the test unlocks and Stop returns.
+func TestB165RM1StopClearsRunningUnderLock(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rt := &b162iRT{entered: make(chan struct{}), release: make(chan string, 1)}
+	c := b162iClient(rt, testutil.NewLogRecorder(), 0)
+	require.NoError(t, c.Start(ctx))
+	c.mu.Lock()
+	stop := b162iGo(c.Stop)
+	changed := false
+	for range 1000 {
+		runtime.Gosched()
+		if !c.Running() {
+			changed = true
+			break
+		}
+	}
+	c.mu.Unlock()
+	cancel()
+	select {
+	case <-stop:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Stop did not return within 10 s after the unlock")
+	}
+	assert.False(t, changed, "Running changed while c.mu was held: Stop cleared it outside the lock")
+	assert.False(t, c.Running(), "Running after Stop")
 }

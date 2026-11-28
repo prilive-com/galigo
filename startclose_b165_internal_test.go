@@ -2,8 +2,9 @@ package galigo
 
 // B-165: Bot.Start, Bot.Stop and Bot.Close at the same time. Close must reject new Start calls, wait for the
 // admitted ones, and close the updates channel only after the last loop exited. Internal test (as B-162): the rows
-// replace b.receiver with a PollingClient on an in-memory RoundTripper (synctest bubble, fake time, no socket).
-// The sender's rate limiter ticker keeps fake time moving, so every wait for a call to return is bounded.
+// replace b.receiver with a PollingClient on an in-memory RoundTripper (synctest bubble, fake time, no socket),
+// except S2b, which runs in real time. In the bubble rows the sender's rate limiter ticker keeps fake time moving,
+// so every wait for a call to return is bounded.
 
 import (
 	"context"
@@ -376,11 +377,19 @@ func TestB165S2StressBot(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		rt := &b165StressRT{}
 		b := b165Bot(t, rt, &b162BotLog{}, trial%2 == 1)
-		drained := make(chan struct{})
+		drained, quit := make(chan struct{}), make(chan struct{})
 		go func() {
-			for range b.updates {
+			for {
+				select {
+				case _, ok := <-b.updates:
+					if !ok {
+						close(drained)
+						return
+					}
+				case <-quit: // the test gave up on this trial
+					return
+				}
 			}
-			close(drained)
 		}()
 		gate, all := make(chan struct{}), make(chan struct{})
 		var wg sync.WaitGroup
@@ -414,7 +423,9 @@ func TestB165S2StressBot(t *testing.T) {
 		rt.mu.Lock()
 		in, maxIn := rt.in, rt.maxIn
 		rt.mu.Unlock()
+		close(quit)
 		if !returned || !closed || b.receiver.Running() || in != 0 || maxIn > 1 {
+			_ = b.sender.Close() // Close may not have reached it; no second Close here, it could hang
 			t.Fatalf("trial %d: calls returned %v, updates closed %v, Running %v, getUpdates in flight %d, most at "+
 				"once %d (want true, true, false, 0, <= 1)", trial, returned, closed, b.receiver.Running(), in, maxIn)
 		}

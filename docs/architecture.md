@@ -79,12 +79,12 @@ call itself: before you switch to a webhook (`SetWebhook`), stop making new `Sta
 has returned, then call `Stop()` again. In polling mode `Close()` is final: it makes later `Start` calls return an
 error, waits for every `Start` call already in progress, and then stops the poller; make a new bot to poll again.
 Never call `Start`, `Stop()` or `Close()` from the poller's own goroutine (for example from a log handler), and do not
-wait there for code that calls them: they wait for that goroutine and never return. Code that runs inside a `Start` call (its log handler, the HTTP
-client) must not call or wait for `Close()`. In polling mode `Close()` stops the poller and waits for it to exit. It
-does not cancel a `getUpdates` request in flight: cancel the context you passed to `Start` to cancel that request. The
-default HTTP client timeout is the long-poll timeout plus 10 s; it limits the request, not `Close()`: `Close()` has no
-total time bound. While the poller stops, it can
-still send an update when the channel has space, with every policy, and the other policies can also drop updates then.
+wait there for code that calls them: they wait for that goroutine and never return. Code that runs inside a `Start`
+call (its log handler, the HTTP client) must not call or wait for `Close()`. In polling mode `Close()` stops the
+poller and waits for it to exit. It does not cancel a `getUpdates` request in flight: cancel the context you passed to
+`Start` to cancel that request. The default HTTP client timeout is the long-poll timeout plus 10 s; it limits the
+request, not `Close()`: `Close()` has no total time bound. While the poller stops, it can still send an update when
+the channel has space, with every policy, and the other policies can also drop updates then.
 Such a send happens before `Stop()` and `Close()` return, so `Close()` never closes the channel under it.
 With `DeliveryPolicyBlock` (the only policy `galigo.Bot` uses), when a stop or a cancelled `Start` context ends a wait
 for channel space, the poller does not deliver or drop that update or the rest of the batch, and does not move its

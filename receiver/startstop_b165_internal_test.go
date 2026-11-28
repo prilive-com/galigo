@@ -130,9 +130,45 @@ func b165RowR3b(t *testing.T, bump bool) {
 	})
 }
 
+// b165RowR3bCancelFirst (c3 O-C3-02): the same staging, but B's context ends while the old loop is still in its
+// request, so B returns from its first wait. No ctx method may run under c.mu there either. The old request is
+// released only after B has returned.
+func b165RowR3bCancelFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		rt := &b162iRT{entered: make(chan struct{}), release: make(chan string, 1)}
+		lg := testutil.NewLogRecorder()
+		c := b162iClient(rt, lg, 0)
+		require.NoError(t, c.Start(ctx))
+		synctest.Wait()
+		stopA := b162iGo(c.Stop)
+		synctest.Wait()
+		bctx, bcancel := context.WithCancel(context.Background())
+		defer bcancel()
+		pctx := &b165ProbeCtx{Context: bctx, c: c}
+		var bErr error
+		b := b162iGo(func() { bErr = c.Start(pctx) })
+		synctest.Wait()
+		require.False(t, b162iDone(b), "Start B returned while the old loop was in its request")
+		bcancel()
+		synctest.Wait()
+		done := b162iDone(b)
+		rt.release <- "[]"
+		synctest.Wait()
+		require.True(t, done, "Start B after its context ended, while the old loop was in its request")
+		assert.ErrorIs(t, bErr, context.Canceled, "Start B")
+		assert.True(t, b162iDone(stopA), "Stop A")
+		assert.False(t, c.Running(), "Running")
+		assert.Equal(t, 1, b162iCount(lg, "long polling started"), "start log lines")
+		assert.Empty(t, pctx.violations(), "ctx methods called while c.mu was held")
+	})
+}
+
 func TestB165R3bCancelWinsAfterWait(t *testing.T) {
 	t.Run("no_stop", func(t *testing.T) { b165RowR3b(t, false) })
 	t.Run("stop_too", func(t *testing.T) { b165RowR3b(t, true) })
+	t.Run("cancel_first", b165RowR3bCancelFirst)
 }
 
 // b165Panic is the value the RP1 child's transport panics with; String reports whether done was closed when

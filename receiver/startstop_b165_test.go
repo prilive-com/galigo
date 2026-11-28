@@ -554,9 +554,10 @@ func TestB165R6LoopEndsByItself(t *testing.T) {
 	})
 }
 
-// b165StressRT (real time): deleteWebhook answers ok and getUpdates an empty batch, each after a random pause of up
-// to 200 µs; it records the most getUpdates calls in flight at once.
+// b165StressRT (real time): deleteWebhook answers ok (with failDel, a random half of the calls fail) and getUpdates
+// an empty batch, each after a random pause of up to 200 µs; it records the most getUpdates calls in flight at once.
 type b165StressRT struct {
+	failDel   bool
 	mu        sync.Mutex
 	in, maxIn int
 }
@@ -565,7 +566,7 @@ func (rt *b165StressRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	pause := time.Duration(rand.IntN(200)) * time.Microsecond // #nosec G404 -- test jitter, not security
 	if path.Base(req.URL.Path) == "deleteWebhook" {
 		time.Sleep(pause)
-		return b165Resp(req, true), nil
+		return b165Resp(req, !rt.failDel || rand.IntN(2) == 0), nil // #nosec G404 -- test jitter, not security
 	}
 	rt.mu.Lock()
 	rt.in++
@@ -585,12 +586,12 @@ func (rt *b165StressRT) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // S2r (real time, B-162 S2 rule): 6 goroutines make 30 random Start or Stop calls each on one client (webhook delete
-// on in odd trials), then one more Stop. A wrong order in Start or Stop can let two poll loops run at once. Never
+// on in odd trials; in every fourth trial half of the deletes fail, c3 O-C3-01), then one more Stop. A wrong order in Start or Stop can let two poll loops run at once. Never
 // more than one getUpdates call may be in flight; after the last Stop nothing may run.
 func TestB165S2StressReceiver(t *testing.T) {
 	for trial := range 300 {
 		ctx, cancel := context.WithCancel(context.Background())
-		rt := &b165StressRT{}
+		rt := &b165StressRT{failDel: trial%4 == 3}
 		c := b165Client(rt, &b162Log{}, trial%2 == 1)
 		var wg sync.WaitGroup
 		for range 6 {

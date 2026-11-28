@@ -5,6 +5,7 @@ package galigo
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,11 +23,14 @@ func TestB165RB6wCloseStopsLateLoop(t *testing.T) {
 		b.startMu.Lock()
 		b.starts.Add(1)
 		b.startMu.Unlock()
+		var doneOnce sync.Once
+		startDone := func() { doneOnce.Do(b.starts.Done) }
+		defer startDone() // a failed check before startDone must not leave Close in starts.Wait
 		closed := b162BotGo(func() { _ = b.Close() })
 		synctest.Wait()
 		require.NoError(t, b.receiver.Start(ctx), "the admitted Start reaches the receiver after Close's first Stop")
 		b165BotEntered(t, rt.getEntered[0], "getUpdates call 1 did not begin")
-		b.starts.Done()
+		startDone()
 		synctest.Wait()
 		time.Sleep(time.Hour)
 		synctest.Wait()

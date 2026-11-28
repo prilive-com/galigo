@@ -2,7 +2,8 @@ package receiver
 
 // B-165 white-box rows. b165LoopDone gives tests the current loop's done channel (it replaces c.wg.Wait). R3b
 // checks the recheck of the Start context after the wait for an old loop; RP1 checks in a child process that a
-// panicking poll loop does not close done. The black-box rows are in startstop_b165_test.go.
+// panicking poll loop does not close done; RG checks that a poll goroutine ended by runtime.Goexit closes it. The
+// black-box rows are in startstop_b165_test.go.
 
 import (
 	"context"
@@ -179,4 +180,35 @@ func TestB165RP1PanicKeepsDoneOpen(t *testing.T) {
 	require.Error(t, err, "the child must exit with an error (its loop panics)")
 	assert.Contains(t, string(out), "B165-RP1-DONE-OPEN", "the panic value printed while done was still open")
 	assert.NotContains(t, string(out), "child: the poll loop did not panic", fmt.Sprintf("exit: %v", err))
+}
+
+type b165GoexitRT struct{}
+
+func (b165GoexitRT) RoundTrip(*http.Request) (*http.Response, error) {
+	runtime.Goexit() // ends the poll goroutine with no return and no panic
+	return nil, nil
+}
+
+// RG: a transport (or a log handler) that calls runtime.Goexit, as t.FailNow does, ends the poll goroutine without a
+// return or a panic. done must still close, so Stop returns, and Running is false.
+func TestB165RGGoexitClosesDone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		c := b162iClient(&b162iRT{}, testutil.NewLogRecorder(), 0)
+		c.client = &http.Client{Transport: b165GoexitRT{}}
+		require.NoError(t, c.Start(ctx))
+		synctest.Wait()
+		stop := b162iGo(c.Stop)
+		synctest.Wait()
+		if !b162iDone(stop) {
+			t.Error("Stop did not return after the poll goroutine ended with runtime.Goexit")
+			c.mu.Lock()
+			d := c.done
+			c.mu.Unlock()
+			close(d) // free the stuck Stop, so the bubble can end
+			<-stop
+		}
+		assert.False(t, c.Running(), "Running")
+	})
 }

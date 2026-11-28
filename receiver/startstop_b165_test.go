@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"path"
 	"runtime"
@@ -115,7 +116,7 @@ func (rt *b165RT) stats() (gets, maxInFlight int) {
 	return rt.gets, rt.maxInFlight
 }
 
-func b165Client(rt *b165RT, l *b162Log, del bool) *receiver.PollingClient {
+func b165Client(rt http.RoundTripper, l *b162Log, del bool) *receiver.PollingClient {
 	cfg := receiver.DefaultConfig()
 	cfg.Mode = receiver.ModeLongPolling
 	cfg.PollingTimeout = 30
@@ -505,6 +506,9 @@ func TestB165R5bWaiterAfterFailedReserve(t *testing.T) {
 		b := b162Go(func() { bErr = c.Start(ctx) })
 		synctest.Wait()
 		hooked, free := make(chan struct{}), make(chan struct{})
+		var freeOnce sync.Once
+		release := func() { freeOnce.Do(func() { close(free) }) }
+		defer release() // a failed check before the release must not leave C in its hook
 		cctx := &b165Ctx{Context: ctx, hook: func() { close(hooked); <-free }}
 		cs := b162Go(func() { cErr = c.Start(cctx) })
 		b165Entered(t, hooked, "C not in its Done hook (it did not wait for the old loop)")
@@ -515,7 +519,7 @@ func TestB165R5bWaiterAfterFailedReserve(t *testing.T) {
 		synctest.Wait()
 		require.True(t, b162Done(b), "Start B after its failed delete")
 		b165DeleteFailed(t, bErr)
-		close(free)
+		release()
 		b165Entered(t, rt.getEntered[1], "C's getUpdates call 2 did not begin")
 		require.True(t, b162Done(cs), "Start C")
 		assert.NoError(t, cErr, "Start C after B's failed reserve")
@@ -548,4 +552,67 @@ func TestB165R6LoopEndsByItself(t *testing.T) {
 		cancel2()
 		c.Stop()
 	})
+}
+
+// b165StressRT (real time): deleteWebhook answers ok and getUpdates an empty batch, each after a random pause of up
+// to 200 µs; it records the most getUpdates calls in flight at once.
+type b165StressRT struct {
+	mu        sync.Mutex
+	in, maxIn int
+}
+
+func (rt *b165StressRT) RoundTrip(req *http.Request) (*http.Response, error) {
+	pause := time.Duration(rand.IntN(200)) * time.Microsecond
+	if path.Base(req.URL.Path) == "deleteWebhook" {
+		time.Sleep(pause)
+		return b165Resp(req, true), nil
+	}
+	rt.mu.Lock()
+	rt.in++
+	rt.maxIn = max(rt.maxIn, rt.in)
+	rt.mu.Unlock()
+	defer func() {
+		rt.mu.Lock()
+		rt.in--
+		rt.mu.Unlock()
+	}()
+	select {
+	case <-time.After(pause):
+		return b162Resp(req, "[]"), nil
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	}
+}
+
+// S2r (real time, B-162 S2 rule): 6 goroutines make 30 random Start or Stop calls each on one client (webhook delete
+// on in odd trials), then one more Stop. A wrong order in Start or Stop can let two poll loops run at once. Never
+// more than one getUpdates call may be in flight; after the last Stop nothing may run.
+func TestB165S2StressReceiver(t *testing.T) {
+	for trial := range 300 {
+		ctx, cancel := context.WithCancel(context.Background())
+		rt := &b165StressRT{}
+		c := b165Client(rt, &b162Log{}, trial%2 == 1)
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Go(func() {
+				for range 30 {
+					if rand.IntN(2) == 0 {
+						_ = c.Start(ctx)
+					} else {
+						c.Stop()
+					}
+				}
+			})
+		}
+		returned := b162WaitReal(&wg, 20*time.Second)
+		c.Stop()
+		cancel()
+		rt.mu.Lock()
+		in, maxIn := rt.in, rt.maxIn
+		rt.mu.Unlock()
+		if !returned || c.Running() || in != 0 || maxIn > 1 {
+			t.Fatalf("trial %d: calls returned %v, Running %v, getUpdates in flight %d, most at once %d "+
+				"(want true, false, 0, <= 1)", trial, returned, c.Running(), in, maxIn)
+		}
+	}
 }

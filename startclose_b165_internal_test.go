@@ -9,8 +9,10 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -331,4 +333,102 @@ func TestB165RB7bCloseWaitsForEveryStart(t *testing.T) {
 		require.True(t, b165Within(closed, time.Hour), "Close after Start B returned")
 		assert.True(t, b162Closed(b.updates), "updates channel after Close")
 	})
+}
+
+// b165StressRT (real time): deleteWebhook answers ok and getUpdates one new update, each after a random pause of up to
+// 200 µs; it records the most getUpdates calls in flight at once.
+type b165StressRT struct {
+	mu              sync.Mutex
+	next, in, maxIn int
+}
+
+func (rt *b165StressRT) RoundTrip(req *http.Request) (*http.Response, error) {
+	pause := time.Duration(rand.IntN(200)) * time.Microsecond
+	if path.Base(req.URL.Path) == "deleteWebhook" {
+		time.Sleep(pause)
+		return b165BotResp(req, http.StatusOK, `{"ok":true,"result":true}`), nil
+	}
+	rt.mu.Lock()
+	rt.next++
+	id := rt.next
+	rt.in++
+	rt.maxIn = max(rt.maxIn, rt.in)
+	rt.mu.Unlock()
+	defer func() {
+		rt.mu.Lock()
+		rt.in--
+		rt.mu.Unlock()
+	}()
+	select {
+	case <-time.After(pause):
+		return b165BotResp(req, http.StatusOK, `{"ok":true,"result":[{"update_id":`+strconv.Itoa(id)+`}]}`), nil
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	}
+}
+
+// S2b (real time, B-162 S2 rule): on a new Bot per trial (webhook delete on in odd trials), 6 goroutines make 20
+// random Start or Stop calls each while one Close runs, released together (Close after a random pause of up to 2 ms
+// in two trials of three). A reader drains the updates channel until it closes. Never more than one getUpdates call
+// may be in flight; the channel must close (no send after it closed); after every call returned nothing may run.
+func TestB165S2StressBot(t *testing.T) {
+	for trial := range 300 {
+		ctx, cancel := context.WithCancel(context.Background())
+		rt := &b165StressRT{}
+		b := b165Bot(t, rt, &b162BotLog{}, trial%2 == 1)
+		drained := make(chan struct{})
+		go func() {
+			for range b.updates {
+			}
+			close(drained)
+		}()
+		gate, all := make(chan struct{}), make(chan struct{})
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Go(func() {
+				<-gate
+				for range 20 {
+					if rand.IntN(3) < 2 {
+						_ = b.Start(ctx)
+					} else {
+						b.Stop()
+					}
+				}
+			})
+		}
+		wg.Go(func() {
+			<-gate
+			if trial%3 != 0 {
+				time.Sleep(time.Duration(rand.IntN(2000)) * time.Microsecond)
+			}
+			_ = b.Close()
+		})
+		go func() {
+			wg.Wait()
+			close(all)
+		}()
+		close(gate)
+		returned := b165WithinReal(all, 20*time.Second)
+		closed := b165WithinReal(drained, 10*time.Second)
+		cancel()
+		rt.mu.Lock()
+		in, maxIn := rt.in, rt.maxIn
+		rt.mu.Unlock()
+		if !returned || !closed || b.receiver.Running() || in != 0 || maxIn > 1 {
+			t.Fatalf("trial %d: calls returned %v, updates closed %v, Running %v, getUpdates in flight %d, most at "+
+				"once %d (want true, true, false, 0, <= 1)", trial, returned, closed, b.receiver.Running(), in, maxIn)
+		}
+	}
+}
+
+// b165WithinReal reports whether ch closes within d of real time.
+func b165WithinReal(ch <-chan struct{}, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ch:
+		return true
+	case <-t.C:
+		return false
+	}
 }

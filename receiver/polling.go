@@ -146,8 +146,8 @@ func WithDeliveryTimeout(timeout time.Duration) PollingOption {
 // polling client passes delivery_timeout, channel_full_drop_newest, channel_full_drop_oldest or decode_error (the
 // update did not decode; the receiver keeps running). The webhook handler, which takes the callback only from
 // Config.OnUpdateDropped, passes webhook_delivery_timeout, webhook_channel_full_drop_newest,
-// webhook_channel_full_drop_oldest or webhook_decode_error. Do not call Start, Stop or Close from the callback, or
-// wait there for code that calls them: the callback runs on the poll goroutine, and Stop (and so a Start that
+// webhook_channel_full_drop_oldest or webhook_decode_error. Do not call Start, Stop or Bot.Close from the callback,
+// or wait there for code that calls them: the callback runs on the poll goroutine, and Stop (and so a Start that
 // waits for a stopping loop, and Bot.Close) waits for that goroutine.
 func WithUpdateDroppedCallback(fn func(updateID int, reason string)) PollingOption {
 	return func(c *PollingClient) {
@@ -270,11 +270,13 @@ func (c *PollingClient) Format(f fmt.State, verb rune) {
 // Start begins polling for updates. It returns ErrAlreadyRunning if a poll loop runs or another Start has
 // reserved one.
 //
-// Start, Stop and Close may run at the same time. If a poll loop is still exiting after a Stop, Start waits until it
-// has exited (Running reports false meanwhile); only ctx ends that wait, and then Start returns ctx.Err(). A Stop
-// that runs after Start began and before Start has started the loop cancels it: Start then returns nil without a
-// loop (or the webhook-delete error). Code that runs on the poll goroutine (the OnUpdateDropped callback, a log
-// handler, the HTTP client or a circuit breaker given with the options) must not call or wait for Start.
+// Start and Stop may run at the same time; they are ordered by when each first takes the client's internal lock. If a
+// poll loop is still exiting after a Stop, Start waits until it has exited (Running reports false meanwhile); only
+// ctx ends that wait, and then Start returns ctx.Err(). A Stop ordered after this Start, before Start has started the
+// loop, cancels it: Start then returns nil without a loop (or ctx.Err() if ctx ended during the wait, or the
+// webhook-delete error). A Start ordered after a Stop is not cancelled by it and may start a loop. Code that runs on
+// the poll goroutine (the OnUpdateDropped callback, a log handler, the HTTP client or a circuit breaker given with
+// the options) must not call or wait for Start.
 func (c *PollingClient) Start(ctx context.Context) error {
 	c.mu.Lock()
 	gen := c.stops
@@ -364,9 +366,10 @@ wait:
 // call is already stopping it or the loop has ended by itself.
 //
 // Stop may be called more than once and from several goroutines; each call returns after the poll loop it saw
-// has exited. It may run at the same time as Start: a Start that has not yet started its loop starts none. Stop
-// does not wait for a Start call itself, so before switching to a webhook (SetWebhook), stop making new Start
-// calls, wait until every Start call has returned, then call Stop again. Do not call Stop from code that runs on
+// has exited. It may run at the same time as Start: it cancels a Start ordered before it (see Start) that has not
+// yet started its loop. Stop does not wait for a Start call itself, and a Start ordered after it may start a new
+// loop, so before switching to a webhook (SetWebhook), stop making new Start calls, wait until every Start call has
+// returned, then call Stop again. Do not call Stop from code that runs on
 // the poll goroutine (the OnUpdateDropped callback, a log handler, the HTTP client or a circuit breaker given with
 // the options), and that code must not wait for it: Stop waits for that goroutine.
 func (c *PollingClient) Stop() {

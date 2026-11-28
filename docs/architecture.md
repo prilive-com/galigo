@@ -71,11 +71,14 @@ if err := bot.Close(); err != nil {
 **Important:** Always call `Close()` when you are done: `Stop()` only stops the poller, and `Close()` also closes the
 updates channel (polling mode) and the sender. `Start`, `Stop()` and `Close()` may run at the same time: `Stop()` and
 `Close()` each wait until the poller has exited. A `Start` called while the poller is still exiting waits for it (only
-its context ends that wait), so to restart, call `Start` again. A `Start` that a `Stop()` or `Close()` overtook before
-it started the poller returns nil and starts nothing. `Stop()` does not wait for a `Start` call itself: before you
-switch to a webhook (`SetWebhook`), stop making new `Start` calls, wait until every `Start` call has returned, then call
-`Stop()` again. In polling mode `Close()` is final: it makes later `Start` calls return an error, waits for every
-`Start` call already in progress, and then stops the poller; make a new bot to poll again. Never call `Start`, `Stop()`
+its context ends that wait), so to restart, call `Start` again. They are ordered by when each reaches the receiver: a
+`Start` starts no poller when a `Stop()` or `Close()` reaches the receiver after it and before it started the poller
+(it returns nil, or its context error or the webhook-delete error). A `Start` that reaches the receiver after a
+`Stop()` may start the poller; `Close()` stops such a poller before it returns. `Stop()` does not wait for a `Start`
+call itself: before you switch to a webhook (`SetWebhook`), stop making new `Start` calls, wait until every `Start` call
+has returned, then call `Stop()` again. In polling mode `Close()` is final: it makes later `Start` calls return an
+error, waits for every `Start` call already in progress, and then stops the poller; make a new bot to poll again.
+Never call `Start`, `Stop()`
 or `Close()` from the poller's own goroutine (for example from a log handler), and do not wait there for code that calls
 them: they wait for that goroutine and never return. Code that runs inside a `Start` call (its log handler, the HTTP
 client) must not call or wait for `Close()`. In polling mode `Close()` stops the poller and waits for it to exit. It

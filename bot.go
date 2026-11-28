@@ -216,12 +216,15 @@ func New(token string, opts ...Option) (*Bot, error) {
 	return bot, nil
 }
 
-// Start begins receiving updates. In polling mode it starts the poll loop (see receiver.PollingClient.Start): it
-// may wait until a stopping loop has exited (only ctx ends that wait), and it returns nil without starting a loop
-// when a Stop or Close came after it began. Start, Stop and Close may run at the same time. After Close began,
-// Start returns an error and starts nothing: Close is final in polling mode; make a new Bot instead. Code that runs
-// on the poll goroutine (for example a log handler) must not call or wait for Start, Stop or Close, and code that
-// runs inside a Start call (its log handler, the HTTP client) must not call or wait for Close.
+// Start begins receiving updates. In polling mode it starts the poll loop (see receiver.PollingClient.Start): it may
+// wait until a stopping loop has exited (only ctx ends that wait), and it starts no loop when a Stop or Close reaches
+// the receiver after this Start did and before the loop started (it then returns nil, or ctx.Err() or the
+// webhook-delete error, as receiver.PollingClient.Start says). A Start that reaches the receiver after a Stop may start
+// a loop (Close stops such a loop before it returns). Start, Stop and Close may run at the same time. In polling mode,
+// after Close began, Start returns an error and starts nothing: Close is final; make a new Bot instead. In webhook mode
+// Start does nothing and returns nil. Code that runs on the poll goroutine (for example a log handler) must not call or
+// wait for Start, Stop or Close, and code that runs inside a Start call (its log handler, the HTTP client) must not
+// call or wait for Close.
 func (b *Bot) Start(ctx context.Context) error {
 	if b.receiver != nil {
 		b.startMu.Lock()
@@ -238,11 +241,11 @@ func (b *Bot) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop gracefully stops the bot. In polling mode it waits for the poll loop to exit. Start, Stop and Close may run
-// at the same time, and Stop may be called more than once. A Start that has not yet started its loop starts none,
-// but Stop does not wait for a Start call itself. To restart, call Start: it waits for a stopping loop. Code that
-// runs on the poll goroutine (for example a log handler) must not call or wait for Start, Stop or Close: Stop waits
-// for that goroutine.
+// Stop gracefully stops the bot. In polling mode it waits for the poll loop to exit. Start, Stop and Close may run at
+// the same time, and Stop may be called more than once. Stop cancels a Start that reached the receiver before it and
+// has not yet started its loop; it does not wait for a Start call itself, and a Start that reaches the receiver after
+// it may start a loop. To restart, call Start: it waits for a stopping loop. Code that runs on the poll goroutine (for
+// example a log handler) must not call or wait for Start, Stop or Close: Stop waits for that goroutine.
 func (b *Bot) Stop() {
 	if b.receiver != nil {
 		b.receiver.Stop()

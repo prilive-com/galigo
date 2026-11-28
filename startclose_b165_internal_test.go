@@ -343,7 +343,7 @@ type b165StressRT struct {
 }
 
 func (rt *b165StressRT) RoundTrip(req *http.Request) (*http.Response, error) {
-	pause := time.Duration(rand.IntN(200)) * time.Microsecond
+	pause := time.Duration(rand.IntN(200)) * time.Microsecond // #nosec G404 -- test jitter, not security
 	if path.Base(req.URL.Path) == "deleteWebhook" {
 		time.Sleep(pause)
 		return b165BotResp(req, http.StatusOK, `{"ok":true,"result":true}`), nil
@@ -388,7 +388,7 @@ func TestB165S2StressBot(t *testing.T) {
 			wg.Go(func() {
 				<-gate
 				for range 20 {
-					if rand.IntN(3) < 2 {
+					if rand.IntN(3) < 2 { // #nosec G404 -- test jitter, not security
 						_ = b.Start(ctx)
 					} else {
 						b.Stop()
@@ -399,7 +399,7 @@ func TestB165S2StressBot(t *testing.T) {
 		wg.Go(func() {
 			<-gate
 			if trial%3 != 0 {
-				time.Sleep(time.Duration(rand.IntN(2000)) * time.Microsecond)
+				time.Sleep(time.Duration(rand.IntN(2000)) * time.Microsecond) // #nosec G404 -- test jitter, not security
 			}
 			_ = b.Close()
 		})

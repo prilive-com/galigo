@@ -83,6 +83,8 @@ func TestBotClose_WebhookMode_ChannelStaysOpen(t *testing.T) {
 	// Close the bot
 	err = bot.Close()
 	assert.NoError(t, err)
+	// B-165: webhook mode is unchanged by Close: Start still returns nil.
+	assert.NoError(t, bot.Start(t.Context()))
 
 	// In webhook mode, channel should NOT be closed.
 	// We verify this by accessing the internal updates channel directly

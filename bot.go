@@ -2,6 +2,7 @@ package galigo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -25,7 +26,15 @@ type Bot struct {
 
 	// P1 FIX: Ensure Close() is idempotent
 	closeOnce sync.Once
+
+	// Polling mode: Close sets closed and then waits for the Start calls it admitted (starts).
+	startMu sync.Mutex
+	closed  bool
+	starts  sync.WaitGroup
 }
+
+// errBotClosed is returned by Start in polling mode after Close began.
+var errBotClosed = errors.New("galigo: Start after Close")
 
 type botConfig struct {
 	// Mode
@@ -207,19 +216,36 @@ func New(token string, opts ...Option) (*Bot, error) {
 	return bot, nil
 }
 
-// Start begins receiving updates.
+// Start begins receiving updates. In polling mode it starts the poll loop (see receiver.PollingClient.Start): it may
+// wait until a stopping loop has exited (only ctx ends that wait), and it starts no loop when a Stop or Close reaches
+// the receiver after this Start did and before the loop started (it then returns nil, or ctx.Err() or the
+// webhook-delete error, as receiver.PollingClient.Start says). A Start that reaches the receiver after a Stop may start
+// a loop (Close stops such a loop before it returns). Start, Stop and Close may run at the same time. In polling mode,
+// after Close began, Start returns an error and starts nothing: Close is final; make a new Bot instead. In webhook mode
+// Start does nothing and returns nil. Code that runs on the poll goroutine (for example a log handler) must not call or
+// wait for Start, Stop or Close, and code that runs inside a Start call (its log handler, the HTTP client) must not
+// call or wait for Close.
 func (b *Bot) Start(ctx context.Context) error {
 	if b.receiver != nil {
+		b.startMu.Lock()
+		if b.closed {
+			b.startMu.Unlock()
+			return errBotClosed
+		}
+		b.starts.Add(1)
+		b.startMu.Unlock()
+		defer b.starts.Done()
 		return b.receiver.Start(ctx)
 	}
 	// Webhook mode: handler is used via WebhookHandler()
 	return nil
 }
 
-// Stop gracefully stops the bot. In polling mode it waits for the poll loop to exit. Stop and Close may run at the
-// same time, and Stop may be called more than once. Do not call it while Start is running. Code that runs on the
-// poll goroutine (for example a log handler) must not call or wait for Stop or Close: they wait for that goroutine.
-// To restart, call Stop, wait until every Stop call has returned, then call Start.
+// Stop gracefully stops the bot. In polling mode it waits for the poll loop to exit. Start, Stop and Close may run at
+// the same time, and Stop may be called more than once. Stop cancels a Start that reached the receiver before it and
+// has not yet started its loop; it does not wait for a Start call itself, and a Start that reaches the receiver after
+// it may start a loop. To restart, call Start: it waits for a stopping loop. Code that runs on the poll goroutine (for
+// example a log handler) must not call or wait for Start, Stop or Close: Stop waits for that goroutine.
 func (b *Bot) Stop() {
 	if b.receiver != nil {
 		b.receiver.Stop()
@@ -238,13 +264,16 @@ func (b *Bot) Format(f fmt.State, verb rune) {
 // Close releases all resources.
 // Close is idempotent; subsequent calls are no-ops.
 //
-// In polling mode, Close() waits for the poll loop to exit (via Stop()),
-// then closes the updates channel. It is safe to range over Updates()
-// until it closes. Close and Stop may run at the same time: Close still
-// waits for the poll loop. Do not call Close while Start is running.
-// Code that runs on the poll goroutine (for example a log handler) must
-// not call or wait for Close. Close is final: do not call Start after it;
-// make a new Bot instead. It also closes the sender.
+// In polling mode, Close rejects new Start calls (they return an error),
+// stops the poll loop, waits for every Start call already in progress,
+// stops the loop again (one of those calls may have started it), and then
+// closes the updates channel. It is safe to range over Updates() until it
+// closes. Start, Stop and Close may run at the same time. Close is final: make
+// a new Bot to poll again. Close has no total time bound: it waits as long
+// as a Start call in progress runs (the HTTP client timeout limits a
+// request, not Close). Code that runs on the poll goroutine (for example a
+// log handler) must not call or wait for Close, and neither may code that
+// runs inside a Start call. It also closes the sender.
 //
 // In webhook mode, the updates channel is NOT closed because the HTTP
 // server may still be accepting connections. Stop your HTTP server first,
@@ -253,10 +282,15 @@ func (b *Bot) Format(f fmt.State, verb rune) {
 func (b *Bot) Close() error {
 	var err error
 	b.closeOnce.Do(func() {
-		b.Stop()
 		// Only close updates channel in polling mode.
 		// In webhook mode, concurrent HTTP handlers may still send updates.
 		if b.receiver != nil {
+			b.startMu.Lock()
+			b.closed = true
+			b.startMu.Unlock()
+			b.receiver.Stop() // a Start that is waiting or has not started its loop starts none
+			b.starts.Wait()
+			b.Stop() // a Start that reached the receiver after the first Stop may have started a loop
 			close(b.updates)
 		}
 		err = b.sender.Close()

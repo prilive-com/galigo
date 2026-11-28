@@ -69,14 +69,22 @@ if err := bot.Close(); err != nil {
 ```
 
 **Important:** Always call `Close()` when you are done: `Stop()` only stops the poller, and `Close()` also closes the
-updates channel (polling mode) and the sender. `Stop()` and `Close()` may run at the same time: each waits until the
-poller has exited. Do not call them while `Start` is running. To restart, call `Stop()`, wait until every `Stop()` call
-has returned, then `Start`; `Close()` is final: after it, make a new bot. Never call them from the poller's own
-goroutine (for example from a log handler), and do not wait there for code that calls them: they wait for that
-goroutine and never return. In polling mode `Close()` stops the poller and waits for it to exit. It does not cancel a
-`getUpdates` request in flight: cancel the context you passed to `Start` to cancel that request. The default HTTP
-client timeout is the long-poll timeout plus 10 s; it limits the request, not `Close()`. While the poller stops, it can
-still send an update when the channel has space, with every policy, and the other policies can also drop updates then.
+updates channel (polling mode) and the sender. `Start`, `Stop()` and `Close()` may run at the same time: `Stop()` and
+`Close()` each wait until the poller has exited. A `Start` called while the poller is still exiting waits for it (only
+its context ends that wait), so to restart, call `Start` again. They are ordered by when each reaches the receiver: a
+`Start` starts no poller when a `Stop()` or `Close()` reaches the receiver after it and before it started the poller
+(it returns nil, or its context error or the webhook-delete error). A `Start` that reaches the receiver after a
+`Stop()` may start the poller; `Close()` stops such a poller before it returns. `Stop()` does not wait for a `Start`
+call itself: before you switch to a webhook (`SetWebhook`), stop making new `Start` calls, wait until every `Start` call
+has returned, then call `Stop()` again. In polling mode `Close()` is final: it makes later `Start` calls return an
+error, waits for every `Start` call already in progress, and then stops the poller; make a new bot to poll again.
+Never call `Start`, `Stop()` or `Close()` from the poller's own goroutine (for example from a log handler), and do not
+wait there for code that calls them: they wait for that goroutine and never return. Code that runs inside a `Start`
+call (its log handler, the HTTP client) must not call or wait for `Close()`. In polling mode `Close()` stops the
+poller and waits for it to exit. It does not cancel a `getUpdates` request in flight: cancel the context you passed to
+`Start` to cancel that request. The default HTTP client timeout is the long-poll timeout plus 10 s; it limits the
+request, not `Close()`: `Close()` has no total time bound. While the poller stops, it can still send an update when
+the channel has space, with every policy, and the other policies can also drop updates then.
 Such a send happens before `Stop()` and `Close()` return, so `Close()` never closes the channel under it.
 With `DeliveryPolicyBlock` (the only policy `galigo.Bot` uses), when a stop or a cancelled `Start` context ends a wait
 for channel space, the poller does not deliver or drop that update or the rest of the batch, and does not move its

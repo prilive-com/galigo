@@ -265,7 +265,7 @@ func b113Run(t *testing.T, srv *b113Server, c *PollingClient, updates chan tg.Up
 			t.Error("b113 wait: no third getUpdates within 10s")
 		}
 		cancel()
-		c.wg.Wait()
+		<-b165LoopDone(c)
 		c.Stop()
 	}
 	assert.Equal(t, callerAfter, caller[:cap(caller)], "b113 client: the client must not write the caller's list")

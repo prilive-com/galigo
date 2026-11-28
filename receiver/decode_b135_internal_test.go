@@ -353,7 +353,7 @@ func b135Poll(t *testing.T, o b135PollOpts) b135Snap {
 		releaseOnce.Do(func() { close(release) })
 		cancel()
 		joined := make(chan struct{})
-		go func() { c.wg.Wait(); close(joined) }()
+		go func() { <-b165LoopDone(c); close(joined) }()
 		select {
 		case <-joined:
 			c.Stop()
@@ -371,7 +371,7 @@ func b135Poll(t *testing.T, o b135PollOpts) b135Snap {
 	var snap b135Snap
 	if o.selfStop {
 		done := make(chan struct{})
-		go func() { c.wg.Wait(); close(done) }()
+		go func() { <-b165LoopDone(c); close(done) }()
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):

@@ -84,13 +84,15 @@ func docCodeBlocks(fset *token.FileSet, file *ast.File) []docHit {
 	return hits
 }
 
-// skipDocDir reports whether the walk leaves out the directory at path: the
-// directories the go tool leaves out of ./... (testdata, names that start with
-// "." or "_", directories below a vendor directory, and nested modules, which
-// hold a go.mod file). A vendor directory's own Go files are a package that
-// ./... builds (cmd/internal/pkgpattern), so they are walked.
-func skipDocDir(path, name string) bool {
-	if name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || filepath.Base(filepath.Dir(path)) == "vendor" {
+// skipDocDir reports whether the walk from root leaves out the directory at
+// path: the directories the go tool leaves out of ./... (testdata, names that
+// start with "." or "_", directories below a vendor directory, and nested
+// modules, which hold a go.mod file). A vendor directory's own Go files are a
+// package that ./... builds (cmd/internal/pkgpattern), so they are walked. The
+// name of root itself does not count.
+func skipDocDir(root, path, name string) bool {
+	parent := filepath.Dir(path)
+	if name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || (parent != filepath.Clean(root) && filepath.Base(parent) == "vendor") {
 		return true
 	}
 	info, err := os.Stat(filepath.Join(path, "go.mod"))
@@ -106,7 +108,7 @@ func goFilesInTree(root string, tests bool) ([]string, error) {
 			return err
 		}
 		if d.IsDir() {
-			if path != root && skipDocDir(path, d.Name()) {
+			if path != root && skipDocDir(root, path, d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -384,6 +386,17 @@ func TestDocCodeBlocksInTreeSkips(t *testing.T) {
 		require.Len(t, hits, 1)
 		assert.Equal(t, "a.go", hits[0].File)
 	})
+	t.Run("vendor-root", func(t *testing.T) {
+		root := filepath.Join(t.TempDir(), "vendor")
+		for _, rel := range []string{"a/a.go", "vendor/v/a.go"} {
+			require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(rel)), 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(root, rel), []byte(block), 0o600))
+		}
+		hits, _, err := docCodeBlocksInTree(root)
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		assert.Equal(t, "a/a.go", hits[0].File)
+	})
 	t.Run("parse-error", func(t *testing.T) {
 		bad := writeTree(t, map[string]string{
 			"good.go": "package x\n",
@@ -440,6 +453,8 @@ func TestExamplesWithOutput(t *testing.T) {
 		{"no-marker", "func ExampleA() {\n\tprintln(\"// Output: literal text\")\n}\n", "", 0},
 		{"package-example", "func Example() {\n\t// Output: x\n}\n", "Example (", 3},
 		{"with-helper", "func helper() {}\n\nfunc ExampleA() {\n\t// Output: x\n}\n", "ExampleA (", 5},
+		{"helper-after", "func ExampleA() {\n\t// Output: x\n}\n\nfunc helper() {}\n", "ExampleA (", 3},
+		{"method-same-name", "func ExampleA() {\n\t// Output: x\n}\n\ntype T struct{}\n\nfunc (T) ExampleA() {}\n", "ExampleA (", 3},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fset, f := parseFixture(t, "package p_test\n\n"+tt.body)

@@ -5,51 +5,20 @@
 //
 // # Quick Start
 //
-//	bot, err := galigo.New(token,
-//	    galigo.WithPolling(30, 100),
-//	    galigo.WithRetries(5),
-//	)
-//	if err != nil {
-//	    log.Fatal(err)
-//	}
-//	defer bot.Close()
-//
-//	if err := bot.Start(ctx); err != nil {
-//	    log.Fatal(err)
-//	}
-//
-//	for {
-//	    select {
-//	    case <-ctx.Done():
-//	        return
-//	    case update := <-bot.Updates():
-//	        if update.Message != nil {
-//	            bot.SendMessage(ctx, update.Message.Chat.ID, "Echo: "+update.Message.Text)
-//	        }
-//	    }
-//	}
+// The package example shows a polling echo bot that uses [New], [Bot.Start]
+// and [Bot.Updates]. In a terminal, run
+// go doc github.com/prilive-com/galigo Example to see it.
 //
 // # Separate Receiver/Sender
 //
-// For microservices that only need one capability:
-//
-//	// Only receive updates
-//	import "github.com/prilive-com/galigo/receiver"
-//	updates := make(chan tg.Update, 100)
-//	recv := receiver.NewPollingClient(tg.SecretToken(token), updates, logger, receiver.DefaultConfig())
-//	err := recv.Start(ctx)
-//
-//	// Only send messages
-//	import "github.com/prilive-com/galigo/sender"
-//	send, _ := sender.New(token)
+// For microservices that only need one capability, use
+// [github.com/prilive-com/galigo/receiver] or
+// [github.com/prilive-com/galigo/sender] alone. Each has its own example.
 //
 // # Shared Types
 //
-// All Telegram types are in the tg subpackage:
-//
-//	import "github.com/prilive-com/galigo/tg"
-//	var msg tg.Message
-//	var user tg.User
+// All Telegram types, such as [tg.Message] and [tg.User], are in the tg
+// subpackage.
 //
 // # Features
 //

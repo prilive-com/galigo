@@ -228,19 +228,36 @@ go run ./cmd/galigo-testbot --run all
 
 - All exported functions need godoc comments
 - Start comments with the function name
-- Include examples for complex APIs
+- Include examples for complex APIs: put them in an `Example` function in the package's `example_test.go`, not in the doc comment (a doc comment has no code block). Give the Example no output comment, so `go test` compiles it but does not run it:
 
 ```go
-// SendMessage sends a text message to the specified chat.
-// It supports various options like parse mode and reply markup.
-//
-// Example:
-//
-//	msg, err := client.SendMessage(ctx, sender.SendMessageRequest{
-//	    ChatID: 12345,
-//	    Text:   "Hello, World!",
-//	})
-func (c *Client) SendMessage(ctx context.Context, req SendMessageRequest) (*tg.Message, error) {
+// In a file such as sender/example_test.go:
+package sender_test
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/prilive-com/galigo/sender"
+)
+
+func ExampleClient_SendMessage() {
+	client, err := sender.New("YOUR_BOT_TOKEN")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	msg, err := client.SendMessage(context.Background(), sender.SendMessageRequest{
+		ChatID: 12345,
+		Text:   "Hello, World!",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(msg.MessageID)
+}
 ```
 
 ### Error Handling

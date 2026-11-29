@@ -11,17 +11,6 @@
 //
 // # Usage
 //
-//	client, err := sender.New(token,
-//	    sender.WithRateLimit(30, 50),
-//	    sender.WithRetries(3),
-//	)
-//	if err != nil {
-//	    log.Fatal(err)
-//	}
-//	defer client.Close()
-//
-//	result, err := client.SendMessage(ctx, sender.SendMessageRequest{
-//	    ChatID: chatID,
-//	    Text:   "Hello, World!",
-//	})
+// The example of [New] makes a client and sends one message. Run
+// go doc github.com/prilive-com/galigo/sender ExampleNew to see it.
 package sender

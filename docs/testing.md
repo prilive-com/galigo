@@ -482,6 +482,8 @@ go test -count=1 -run TestDocGoBlocks .
 
 Use `-count=1`: without it the result can be `(cached)`, because a change in a package that only the test's child build uses does not change the test itself.
 
+Go code for a doc comment goes in a testable `Example` function in the package's `example_test.go`, with no output comment: `go test` then compiles it and `go vet` checks its name, but it never runs (an Example would call Telegram). `TestExamplesHaveNoOutput` (`doc_comments_b167_test.go`) fails if an Example gets an output comment. A doc comment has no indented block at all: `TestDocCommentsHaveNoCode` fails on one. Put Go code in an Example, and other text in prose or in a fenced block of a `docs/*.md` file. In a terminal, `go doc <pkg> Example<Name>` (for example `go doc github.com/prilive-com/galigo/sender ExampleNew`) prints an Example as a whole program. `go doc` in Go 1.27 can print a constructor's Example twice; copy one program.
+
 ## Coverage
 
 ### Running Coverage

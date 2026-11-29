@@ -10,14 +10,7 @@ import (
 
 // callJSON is the unified internal helper for all API calls.
 // It wraps executeRequest() and provides consistent JSON decoding.
-//
-// Usage:
-//
-//	var result tg.ChatFullInfo
-//	if err := c.callJSON(ctx, "getChat", req, &result); err != nil {
-//	    return nil, err
-//	}
-//	return &result, nil
+// [Client.GetChat] is a typical caller.
 func (c *Client) callJSON(ctx context.Context, method string, payload any, out any, chatIDs ...string) error {
 	resp, err := c.executeRequest(ctx, method, payload, chatIDs...)
 	if err != nil {

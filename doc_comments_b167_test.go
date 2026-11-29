@@ -101,6 +101,7 @@ func skipDocDir(root, path, name string) bool {
 
 // goFilesInTree returns the slash paths, relative to root, of the .go files
 // below root: only _test.go files when tests is true, else only the others.
+// Like go/build, it leaves out files whose names start with "." or "_".
 func goFilesInTree(root string, tests bool) ([]string, error) {
 	var files []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -114,7 +115,7 @@ func goFilesInTree(root string, tests bool) ([]string, error) {
 			return nil
 		}
 		name := d.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") != tests {
+		if !strings.HasSuffix(name, ".go") || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || strings.HasSuffix(name, "_test.go") != tests {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)
@@ -392,10 +393,23 @@ func TestDocCodeBlocksInTreeSkips(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(rel)), 0o750))
 			require.NoError(t, os.WriteFile(filepath.Join(root, rel), []byte(block), 0o600))
 		}
-		hits, _, err := docCodeBlocksInTree(root)
+		hits, _, err := docCodeBlocksInTree(root + string(filepath.Separator))
 		require.NoError(t, err)
 		require.Len(t, hits, 1)
 		assert.Equal(t, "a/a.go", hits[0].File)
+	})
+	t.Run("dot-underscore-files", func(t *testing.T) {
+		dir := writeTree(t, map[string]string{
+			"a.go": block, ".b.go": block, "_c.go": block,
+			"d_test.go": "package x\n", ".e_test.go": "package x\n", "_f_test.go": "package x\n",
+		})
+		hits, _, err := docCodeBlocksInTree(dir)
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		assert.Equal(t, "a.go", hits[0].File)
+		got, err := goFilesInTree(dir, true)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"d_test.go"}, got)
 	})
 	t.Run("parse-error", func(t *testing.T) {
 		bad := writeTree(t, map[string]string{
@@ -470,11 +484,11 @@ func TestExamplesWithOutput(t *testing.T) {
 	}
 	t.Run("tree", func(t *testing.T) {
 		root := writeTree(t, map[string]string{
-			"a_test.go": "package x_test\n\nfunc ExampleA() {\n\t// Output: x\n}\n",
+			"a_test.go": "package x_test\n\nfunc ExampleA() {\n\t// Output: x\n}\n\nfunc ExampleB() {}\n",
 		})
 		names, count, err := examplesWithOutputInTree(root)
 		require.NoError(t, err)
-		assert.Equal(t, 1, count)
+		assert.Equal(t, 2, count)
 		require.Len(t, names, 1)
 		assert.True(t, strings.HasPrefix(names[0], "ExampleA ("), "got %q", names[0])
 	})

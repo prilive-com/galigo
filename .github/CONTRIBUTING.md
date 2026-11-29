@@ -231,7 +231,7 @@ go run ./cmd/galigo-testbot --run all
 - Include examples for complex APIs: put them in an `Example` function in the package's `example_test.go`, not in the doc comment (a doc comment has no code block). Give the Example no output comment, so `go test` compiles it but does not run it:
 
 ```go
-// sender/example_test.go
+// In a file such as sender/example_test.go:
 package sender_test
 
 import (

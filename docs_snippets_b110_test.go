@@ -82,6 +82,15 @@ func runDocGroup(goPath, root string, files []string, env []string) docGroup {
 		if b.Mode == "skip" || b.Mode == "" {
 			continue // a block with no valid directive is already an extraction error
 		}
+		var dirs []docErr // a line directive would move the compiler's messages (B-168)
+		if b.Mode == "func" {
+			dirs = docLineDirectives(b.File, b.DirLine, b.SigCol, b.Sig)
+		}
+		dirs = append(dirs, docLineDirectives(b.File, b.First, 1, strings.Join(b.Lines, "\n"))...)
+		if len(dirs) > 0 {
+			g.errs = append(g.errs, dirs...)
+			continue
+		}
 		k := len(g.built)
 		src, err := generate(b, k)
 		if err != nil {
@@ -179,7 +188,15 @@ var docGroupA = []struct {
 	{"F1_file_type", []docErr{{"", 7, 9, "undefined: nope"}}},
 	{"F1_func_type", []docErr{{"", 7, 5, "undefined: nope"}}},
 	{"F1_indented", []docErr{{"", 8, 8, "undefined: nope"}}},
-	{"F1_params_typo", []docErr{{"", 3, 29, "undefined: galigo.Bott"}}},
+	{"F1_line_ignored", []docErr{{"", 17, 13, "cannot use s (variable of type string) as int value in variable declaration"}}},
+	{"F1_params_alias", []docErr{{"", 3, 31, "undefined: docp_sender.Clientx"}, {"", 3, 49, "undefined: docp_sender.Nope"}, {"", 3, 59, "undefined: docp_tg.Nope2"}}},
+	{"F1_params_indented", []docErr{{"", 5, 43, "undefined: galigo.Bott"}}},
+	{"F1_params_long", []docErr{{"", 3, 239, "undefined: BadU"}, {"", 3, 254, "undefined: docp_sender.BadA"}}},
+	{"F1_params_long_nocol", []docErr{{"", 3, 0, "undefined: docp_sender.BadB"}, {"", 3, 0, "undefined: docp_sender.BadC"}}},
+	{"F1_params_nospace", []docErr{{"", 3, 28, "undefined: docp_sender.Nope0"}, {"", 3, 41, "undefined: docp_sender.Nope1"}, {"", 3, 54, "undefined: docp_sender.Nope2"}, {"", 3, 67, "undefined: docp_sender.Nope3"}, {"", 3, 80, "undefined: docp_sender.Nope4"}, {"", 3, 93, "undefined: docp_sender.Nope5"}, {"", 3, 106, "undefined: docp_sender.Nope6"}, {"", 3, 119, "undefined: docp_sender.Nope7"}}},
+	{"F1_params_syntax", []docErr{{"", 3, 250, "label Missing not defined"}, {"", 6, 6, "syntax error: unexpected ) at end of statement"}}},
+	{"F1_params_tab", []docErr{{"", 3, 40, "undefined: galigo.Bott"}}},
+	{"F1_params_typo", []docErr{{"", 3, 33, "undefined: galigo.Bott"}}},
 	{"F1_return", nil},
 	{"F1_same_line", []docErr{{"", 5, 13, "undefined: missing"}}},
 	{"F1_syntax", []docErr{{"", 6, 6, "syntax error: unexpected ) at end of statement"}}},
@@ -232,6 +249,7 @@ func TestDocGoBlocksDetects(t *testing.T) {
 	}
 	a := runDocGroup(goPath, root, filesA, childEnv(os.Environ()))
 	b := runDocGroup(goPath, root, []string{docFixturePath("b", "F6_load")}, childEnv(os.Environ()))
+	f8 := runDocGroup(goPath, root, []string{docFixturePath("b", "F8_line")}, childEnv(os.Environ()))
 	goenv := filepath.Join(t.TempDir(), "goenv")
 	goenvErr := os.WriteFile(goenv, []byte("GOFLAGS=-n\n"), 0o600)
 	a7 := runDocGroup(goPath, root, filesA, childEnv(append(os.Environ(), "GOENV="+goenv)))
@@ -282,6 +300,24 @@ func TestDocGoBlocksDetects(t *testing.T) {
 			{docOutput, 0, 0, docNote},
 		}, b.reports)
 	})
+	t.Run("F8_line", func(t *testing.T) {
+		file := docFixturePath("b", "F8_line")
+		const pre = "line directive in a Go block is not supported: "
+		assert.Equal(t, []docErr{
+			{file, 3, 23, pre + strconv.Quote("/*line s.md:1:1*/")},
+			{file, 6, 1, pre + strconv.Quote("//line other.md:50")},
+			{file, 9, 23, pre + strconv.Quote("/*line q.md:0*/")},
+			{file, 21, 9, pre + strconv.Quote("/*line :5:1*/")},
+			{file, 27, 1, pre + strconv.Quote("//line :7")},
+			{file, 36, 26, pre + strconv.Quote("/*line q.md:2:4*/")},
+		}, f8.errs)
+		assert.False(t, f8.ran, "a checker error must stop the build")
+		var built []int
+		for _, bl := range f8.built {
+			built = append(built, bl.Ordinal)
+		}
+		assert.Equal(t, []int{3}, built, "a block with a line directive must not be generated")
+	})
 	t.Run("F7_goenv", func(t *testing.T) {
 		require.NoError(t, goenvErr)
 		ran(t, a7)
@@ -315,6 +351,7 @@ func TestDocGoBlocksExtract(t *testing.T) {
 		{"unknown_mode", "<!-- go-check: run -->\n```go\nx\n```\n", []docErr{{"x.md", 1, 0, `unknown go-check mode "run"`}}},
 		{"skip_no_reason", "<!-- go-check: skip -->\n```go\nx\n```\n", []docErr{{"x.md", 1, 0, "go-check skip needs a reason"}}},
 		{"bad_signature", "<!-- go-check: func(a b c) -->\n```go\nx\n```\n", []docErr{{"x.md", 1, 0, "go-check func signature does not parse: func(a b c)"}}},
+		{"bad_signature_tab", "<!-- go-check: func(a\tb /*line\tq.md:0*/ c) -->\n```go\nx\n```\n", []docErr{{"x.md", 1, 0, "go-check func signature does not parse: func(a   b /*line    q.md:0*/ c)"}}},
 		{"unclosed_go_fence", d + "```go\nx\n", []docErr{{"x.md", 2, 0, "unclosed fence"}}},
 		{"list_go_unclosed", "- item\n\n  " + d + "  ```go\n  x := 1\n\nafter\n", []docErr{{"x.md", 4, 0, "unclosed fence"}}},
 		{"indent_mismatch", d + "   ```go\n   x\n   ```\n", []docErr{{"x.md", 1, 0, "go-check directive indent differs from its Go fence"}}},
@@ -438,6 +475,80 @@ func TestDocGoBlocksFences(t *testing.T) {
 	}
 }
 
+// TestDocGoBlocksSigCol checks the signature and its column taken from the raw directive line (B-168).
+func TestDocGoBlocksSigCol(t *testing.T) {
+	block := func(dirLine, indent string) string {
+		return dirLine + "\n" + indent + "```go\n" + indent + "x := 1\n" + indent + "```\n"
+	}
+	rows := []struct {
+		name, md, sig string
+		col           int
+	}{
+		{"top", block("<!-- go-check: func() -->", ""), "()", 20},
+		{"results", block("<!-- go-check: func(a int) (string, error) -->", ""), "(a int) (string, error)", 20},
+		{"list_item", "- item\n\n" + block("   <!-- go-check: func() -->", "   "), "()", 23},
+		{"tab_list_item", "-\titem\n\n" + block("\t<!-- go-check: func(a int) -->", "\t"), "(a int)", 21},
+		{"tab_in_sig", block("<!-- go-check: func(a\tint) -->", ""), "(a\tint)", 20},
+		{"trailing_tab", block("<!-- go-check: func() int\t-->", ""), "() int", 20},
+		{"tab_in_comment", block("<!-- go-check: func(x /*line\tq.md:0*/ int) -->", ""), "(x /*line\tq.md:0*/ int)", 20},
+		{"sig_bad_line_dir", block("<!-- go-check: func(x /*line q.md:0*/ int) -->", ""), "(x /*line q.md:0*/ int)", 20},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			blocks, errs := extractBlocks("x.md", []byte(row.md))
+			require.Empty(t, errs)
+			require.Len(t, blocks, 1)
+			assert.Equal(t, "func", blocks[0].Mode)
+			assert.Equal(t, row.sig, blocks[0].Sig)
+			assert.Equal(t, row.col, blocks[0].SigCol)
+		})
+	}
+}
+
+// TestDocGoBlocksLineDirective checks which comments count as line directives,
+// under go1.27.4's compiler rule (B-168).
+func TestDocGoBlocksLineDirective(t *testing.T) {
+	const pre = "line directive in a Go block is not supported: "
+	at := func(line, col int, raw string) docErr { return docErr{"x.md", line, col, pre + strconv.Quote(raw)} }
+	rows := []struct {
+		name      string
+		line, col int
+		src       string
+		want      []docErr
+	}{
+		{"col1", 10, 1, "//line x.md:1", []docErr{at(10, 1, "//line x.md:1")}},
+		{"no_name", 10, 1, "//line :5", []docErr{at(10, 1, "//line :5")}},
+		{"second_line", 10, 1, "x := 1\n//line a:1", []docErr{at(11, 1, "//line a:1")}},
+		{"mid_block", 10, 1, "é := /*line x:1:1*/ 1", []docErr{at(10, 7, "/*line x:1:1*/")}},
+		{"multiline_block", 10, 1, "a := /*line q:9\n:3*/ 1", []docErr{at(10, 6, "/*line q:9\n:3*/")}},
+		{"bad_number", 10, 1, "//line x:y", []docErr{at(10, 1, "//line x:y")}},
+		{"trailing_cr", 10, 1, "//line x:1\r", []docErr{at(10, 1, "//line x:1")}},
+		{"two_and_adjusted", 10, 1, "//line x.md:100\nx := 1\ny := /*line z:1:1*/ 2", []docErr{at(10, 1, "//line x.md:100"), at(12, 6, "/*line z:1:1*/")}},
+		{"after_bad_token", 10, 1, "x := \"open\n//line a:1", []docErr{at(11, 1, "//line a:1")}},
+		{"sig_base", 3, 20, "(a /*line s.md:1:1*/ int)", []docErr{at(3, 23, "/*line s.md:1:1*/")}},
+		{"indented", 10, 1, "  //line x:1", nil},
+		{"tab_indented", 10, 1, "\t//line x:1", nil},
+		{"code_before", 10, 1, "x := 1 //line x:1", nil},
+		{"line_nocolon", 10, 1, "//line nocolon", nil},
+		{"block_nocolon", 10, 1, "/*line nocolon*/ /* note: not a directive */", nil},
+		{"space_before_line", 10, 1, "// line x:1", nil},
+		{"line_nospace", 10, 1, "//linex:1", nil},
+		{"block_nospace", 10, 1, "/*linex:1*/", nil},
+		{"line_tab", 10, 1, "//line\tx:1", nil},
+		{"block_tab", 10, 1, "/*line\tx:1*/", nil},
+		{"line_inner_cr", 10, 1, "//li\rne x:40", nil},
+		{"block_inner_cr", 10, 1, "/*li\rne x:52:2*/", nil},
+		{"unclosed", 10, 1, "/*line x:1:1", nil},
+		{"raw_string", 10, 1, "s := `\n//line x:1\n`", nil},
+		{"plain_comment", 10, 1, "// note: a colon", nil},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			assert.Equal(t, row.want, docLineDirectives("x.md", row.line, row.col, row.src))
+		})
+	}
+}
+
 func TestDocGoBlocksCRLF(t *testing.T) {
 	t.Run("same_blocks", func(t *testing.T) {
 		const lf = "- item\n\n   <!-- go-check: func() -->\n   ```go\n   x := 1\n   ```\n"
@@ -457,30 +568,30 @@ func TestDocGoBlocksGenerate(t *testing.T) {
 		return "<!-- go-check: " + directive + " -->\n```go\n" + body + "```\n"
 	}
 	const head = "package docblk\n"
-	const fn = "//line /r/x.md:1:1\nfunc docBlock00() {\n//line /r/x.md:3:1\n"
+	const fn = "//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/() {\n//line /r/x.md:3:1\n"
 	rows := []struct {
 		name, md, want string
 	}{
 		{"func_wrapper", block("func(ctx context.Context) error", "import \"errors\"\n\n_ = ctx\nreturn errors.New(\"x\")\n"),
-			head + "import (\n\tdocp_context \"context\"\n)\n//line /r/x.md:3:1\nimport \"errors\"\n//line /r/x.md:1:1\nfunc docBlock00(ctx docp_context.Context) error {\n//line /r/x.md:4:1\n\n_ = ctx\nreturn errors.New(\"x\")\n}\n"},
+			head + "import (\n\tdocp_context \"context\"\n)\n//line /r/x.md:3:1\nimport \"errors\"\n//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/(ctx docp_context/*line :1:32*/.Context) error {\n//line /r/x.md:4:1\n\n_ = ctx\nreturn errors.New(\"x\")\n}\n"},
 		{"use_define", block("func()", "msg, err := f()\n"),
-			head + fn + "msg, err := f(); _, _ = msg, err /*line /r/x.md:3:16*/\n}\n"},
+			head + fn + "msg, err := f(); _, _ = msg, err /*line :3:16*/\n}\n"},
 		{"use_blank", block("func()", "_, err := f()\n"),
-			head + fn + "_, err := f(); _ = err /*line /r/x.md:3:14*/\n}\n"},
+			head + fn + "_, err := f(); _ = err /*line :3:14*/\n}\n"},
 		{"use_var", block("func()", "var a, b = f()\n"),
-			head + fn + "var a, b = f(); _, _ = a, b /*line /r/x.md:3:15*/\n}\n"},
+			head + fn + "var a, b = f(); _, _ = a, b /*line :3:15*/\n}\n"},
 		{"use_blank_var", block("func()", "var _ = f()\n"),
 			head + fn + "var _ = f()\n}\n"},
 		{"use_return", block("func() int", "x := 1; return x\n"),
-			head + "//line /r/x.md:1:1\nfunc docBlock00() int {\n//line /r/x.md:3:1\nx := 1; _ = x /*line /r/x.md:3:7*/; return x\n}\n"},
+			head + "//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/() int {\n//line /r/x.md:3:1\nx := 1; _ = x /*line :3:7*/; return x\n}\n"},
 		{"use_same_line", block("func()", "x := 1; _ = missing\n"),
-			head + fn + "x := 1; _ = x /*line /r/x.md:3:7*/; _ = missing\n}\n"},
+			head + fn + "x := 1; _ = x /*line :3:7*/; _ = missing\n}\n"},
 		{"use_multiline", block("func()", "msg, err := f(\n\t1,\n)\n"),
-			head + fn + "msg, err := f(\n\t1,\n); _, _ = msg, err /*line /r/x.md:5:2*/\n}\n"},
+			head + fn + "msg, err := f(\n\t1,\n); _, _ = msg, err /*line :5:2*/\n}\n"},
 		{"no_use_nested", block("func()", "if true {\n\tx := 1\n}\nselect {\ncase x := <-ch:\n}\n_ = func() {\n\ty := 2\n}\n"),
 			head + fn + "if true {\n\tx := 1\n}\nselect {\ncase x := <-ch:\n}\n_ = func() {\n\ty := 2\n}\n}\n"},
-		{"parse_error_passthrough", block("func()", "x := time.Second\n_ = T{...}\n"),
-			head + fn + "x := time.Second\n_ = T{...}\n}\n"},
+		{"parse_error_passthrough", block("func(a, b int)", "x := time.Second\n_ = T{...}\n"),
+			head + "//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/(a,\n/*line :1:23*/ b int) {\n//line /r/x.md:3:1\nx := time.Second\n_ = T{...}\n}\n"},
 		{"file_verbatim", block("file", "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println() }\n"),
 			"//line /r/x.md:3:1\npackage main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println() }\n"},
 		{"plain_imports", block("func()", "_ = time.Second\n_ = fmt.Sprint()\n"),
@@ -488,29 +599,31 @@ func TestDocGoBlocksGenerate(t *testing.T) {
 		{"scope_after_if", block("func()", "if time := 1; time > 0 {\n}\n_ = time.Second\n"),
 			head + "import (\n\t\"time\"\n)\n" + fn + "if time := 1; time > 0 {\n}\n_ = time.Second\n}\n"},
 		{"shadow_local", block("func()", "log := slog.Default(); log.Info(\"x\")\n"),
-			head + "import (\n\t\"log/slog\"\n)\n" + fn + "log := slog.Default(); _ = log /*line /r/x.md:3:22*/; log.Info(\"x\")\n}\n"},
+			head + "import (\n\t\"log/slog\"\n)\n" + fn + "log := slog.Default(); _ = log /*line :3:22*/; log.Info(\"x\")\n}\n"},
 		{"type_switch_case", block("func(x any)", "switch time := x.(type) {\ncase time.Duration:\n\t_ = time\n}\n"),
-			head + "import (\n\t\"time\"\n)\n//line /r/x.md:1:1\nfunc docBlock00(x any) {\n//line /r/x.md:3:1\nswitch time := x.(type) {\ncase time.Duration:\n\t_ = time\n}\n}\n"},
+			head + "import (\n\t\"time\"\n)\n//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/(x any) {\n//line /r/x.md:3:1\nswitch time := x.(type) {\ncase time.Duration:\n\t_ = time\n}\n}\n"},
 		{"alias_params", block("func(client *sender.Client)", "import \"github.com/prilive-com/galigo/tg\"\n\n_ = tg.ParseModeHTML\n_ = sender.SendMessageRequest{}\n"),
-			head + "import (\n\tdocp_sender \"github.com/prilive-com/galigo/sender\"\n)\n//line /r/x.md:3:1\nimport \"github.com/prilive-com/galigo/tg\"\n//line /r/x.md:1:1\nfunc docBlock00(client *docp_sender.Client) {\n//line /r/x.md:4:1\n\n_ = tg.ParseModeHTML\n_ = sender.SendMessageRequest{}\n}\n"},
+			head + "import (\n\tdocp_sender \"github.com/prilive-com/galigo/sender\"\n)\n//line /r/x.md:3:1\nimport \"github.com/prilive-com/galigo/tg\"\n//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/(client *docp_sender/*line :1:35*/.Client) {\n//line /r/x.md:4:1\n\n_ = tg.ParseModeHTML\n_ = sender.SendMessageRequest{}\n}\n"},
 		{"alias_results", block("func() *sender.Client", "import \"fmt\"\n\n_ = fmt.Sprint()\nreturn nil\n"),
-			head + "import (\n\tdocp_sender \"github.com/prilive-com/galigo/sender\"\n)\n//line /r/x.md:3:1\nimport \"fmt\"\n//line /r/x.md:1:1\nfunc docBlock00() *docp_sender.Client {\n//line /r/x.md:4:1\n\n_ = fmt.Sprint()\nreturn nil\n}\n"},
+			head + "import (\n\tdocp_sender \"github.com/prilive-com/galigo/sender\"\n)\n//line /r/x.md:3:1\nimport \"fmt\"\n//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/() *docp_sender/*line :1:30*/.Client {\n//line /r/x.md:4:1\n\n_ = fmt.Sprint()\nreturn nil\n}\n"},
 		{"alias_unique", block("func(client *sender.Client)", "import \"fmt\"\n\ndocp_sender := fmt.Sprint(client)\n"),
-			head + "import (\n\tdocp_sender1 \"github.com/prilive-com/galigo/sender\"\n)\n//line /r/x.md:3:1\nimport \"fmt\"\n//line /r/x.md:1:1\nfunc docBlock00(client *docp_sender1.Client) {\n//line /r/x.md:4:1\n\ndocp_sender := fmt.Sprint(client); _ = docp_sender /*line /r/x.md:5:34*/\n}\n"},
+			head + "import (\n\tdocp_sender1 \"github.com/prilive-com/galigo/sender\"\n)\n//line /r/x.md:3:1\nimport \"fmt\"\n//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/(client *docp_sender1/*line :1:35*/.Client) {\n//line /r/x.md:4:1\n\ndocp_sender := fmt.Sprint(client); _ = docp_sender /*line :5:34*/\n}\n"},
 		{"import_comment_closer", block("func()", "import (\n\t\"fmt\"\n) // fmt\n\n_ = fmt.Sprint()\n"),
-			head + "//line /r/x.md:3:1\nimport (\n\t\"fmt\"\n) // fmt\n//line /r/x.md:1:1\nfunc docBlock00() {\n//line /r/x.md:6:1\n\n_ = fmt.Sprint()\n}\n"},
+			head + "//line /r/x.md:3:1\nimport (\n\t\"fmt\"\n) // fmt\n//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/() {\n//line /r/x.md:6:1\n\n_ = fmt.Sprint()\n}\n"},
 		{"import_two_decls", block("func()", "import \"fmt\"\nimport \"os\"\n\n_ = fmt.Sprint(os.Args)\n"),
-			head + "//line /r/x.md:3:1\nimport \"fmt\"\nimport \"os\"\n//line /r/x.md:1:1\nfunc docBlock00() {\n//line /r/x.md:5:1\n\n_ = fmt.Sprint(os.Args)\n}\n"},
+			head + "//line /r/x.md:3:1\nimport \"fmt\"\nimport \"os\"\n//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/() {\n//line /r/x.md:5:1\n\n_ = fmt.Sprint(os.Args)\n}\n"},
 		{"import_same_line", block("func()", "import \"fmt\"; _ = fmt.Sprint(1)\n"),
 			head + fn + "import \"fmt\"; _ = fmt.Sprint(1)\n}\n"},
 		{"import_block_comment", block("func()", "import \"fmt\" /* a\nb */\n_ = fmt.Sprint()\n"),
 			head + fn + "import \"fmt\" /* a\nb */\n_ = fmt.Sprint()\n}\n"},
 		{"import_line_directive", block("func()", "//line demo.go:100\nimport \"fmt\"\n\n_ = fmt.Sprint()\n"),
-			head + "//line /r/x.md:3:1\n//line demo.go:100\nimport \"fmt\"\n//line /r/x.md:1:1\nfunc docBlock00() {\n//line /r/x.md:5:1\n\n_ = fmt.Sprint()\n}\n"},
+			head + "//line /r/x.md:3:1\n//line demo.go:100\nimport \"fmt\"\n//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/() {\n//line /r/x.md:5:1\n\n_ = fmt.Sprint()\n}\n"},
 		{"import_empty_group", block("func()", "import ()\n\n_ = errors.New(\"x\")\n"),
-			head + "//line /r/x.md:3:1\nimport ()\n//line /r/x.md:1:1\nfunc docBlock00() {\n//line /r/x.md:4:1\n\n_ = errors.New(\"x\")\n}\n"},
+			head + "//line /r/x.md:3:1\nimport ()\n//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/() {\n//line /r/x.md:4:1\n\n_ = errors.New(\"x\")\n}\n"},
 		{"import_not_leading", block("func()", "_ = 1\nimport \"fmt\"\n"),
 			head + fn + "_ = 1\nimport \"fmt\"\n}\n"},
+		{"comma_break_tokens", block("func(a int /* , */, b struct{ X int `json:\"b,omitempty\"` }) (int, error)", "return 0, nil\n"),
+			head + "//line /r/x.md:1:1\nfunc docBlock00/*line :1:20*/(a int /* , */,\n/*line :1:35*/ b struct{ X int `json:\"b,omitempty\"` }) (int,\n/*line :1:81*/ error) {\n//line /r/x.md:3:1\nreturn 0, nil\n}\n"},
 		{"names_in_comments", block("func()", "// time.Second in a comment\n_ = \"fmt.Sprint\"\n"),
 			head + fn + "// time.Second in a comment\n_ = \"fmt.Sprint\"\n}\n"},
 	}
@@ -666,6 +779,7 @@ type docBlock struct {
 	First   int      // line of the first content line
 	Mode    string   // "file", "decls", "func" or "skip"; "" without a valid directive
 	Sig     string   // for "func": the signature after "func"
+	SigCol  int      // for "func": byte column of "(" in the directive line (B-168)
 	Reason  string   // for "skip"
 	Lines   []string // content lines as written
 }
@@ -771,8 +885,8 @@ func docGoish(info string) bool {
 	return word == "go" || word == "golang"
 }
 
-// docMode parses a directive's MODE text.
-func docMode(b *docBlock, mode string) string {
+// docMode parses a directive's MODE text; line is the raw directive line.
+func docMode(b *docBlock, mode, line string) string {
 	switch {
 	case mode == "file" || mode == "decls":
 		b.Mode = mode
@@ -783,12 +897,20 @@ func docMode(b *docBlock, mode string) string {
 		}
 		b.Mode = "skip"
 	case strings.HasPrefix(mode, "func("):
-		if e, err := parser.ParseExpr(mode); err != nil {
-			return "go-check func signature does not parse: " + mode
-		} else if _, ok := e.(*ast.FuncType); !ok {
-			return "go-check func signature does not parse: " + mode
+		// The signature as written: only blanks and "<!-- go-check:" stand before
+		// its "(", and the compiler counts bytes, so a tab stays a tab (B-168).
+		at := strings.IndexByte(line, '(')
+		sig := strings.TrimRight(line[at:strings.LastIndex(line, "-->")], " \t")
+		// A line directive is reported at its place by runDocGroup; a parse
+		// error (a bad line number) would hide it.
+		if len(docLineDirectives("", 1, at+1, sig)) == 0 {
+			if e, err := parser.ParseExpr("func" + sig); err != nil {
+				return "go-check func signature does not parse: " + mode
+			} else if _, ok := e.(*ast.FuncType); !ok {
+				return "go-check func signature does not parse: " + mode
+			}
 		}
-		b.Mode, b.Sig = "func", strings.TrimPrefix(mode, "func")
+		b.Mode, b.Sig, b.SigCol = "func", sig, at+1
 	default:
 		return fmt.Sprintf("unknown go-check mode %q", mode)
 	}
@@ -926,7 +1048,7 @@ func extractBlocks(name string, src []byte) ([]docBlock, []docErr) {
 			if m := docDirectiveRE.FindStringSubmatch(text); depth == 0 && m != nil {
 				d := directive{line: ln, indent: indent}
 				d.block.DirLine = ln
-				if msg := docMode(&d.block, m[1]); msg != "" {
+				if msg := docMode(&d.block, m[1], line); msg != "" {
 					fail(ln, msg)
 				} else {
 					d.ok = true
@@ -967,7 +1089,7 @@ func extractBlocks(name string, src []byte) ([]docBlock, []docErr) {
 		case dir.indent != indent:
 			fail(dir.line, "go-check directive indent differs from its Go fence")
 		case dir.ok:
-			b.DirLine, b.Mode, b.Sig, b.Reason = dir.block.DirLine, dir.block.Mode, dir.block.Sig, dir.block.Reason
+			b.DirLine, b.Mode, b.Sig, b.SigCol, b.Reason = dir.block.DirLine, dir.block.Mode, dir.block.Sig, dir.block.SigCol, dir.block.Reason
 		}
 		dir = nil
 		open.block = &b
@@ -993,6 +1115,47 @@ var docImports = map[string]string{
 	"http": "net/http", "httptest": "net/http/httptest", "os": "os", "signal": "os/signal", "syscall": "syscall",
 	"testing": "testing", "assert": "github.com/stretchr/testify/assert", "require": "github.com/stretchr/testify/require",
 	"json": "encoding/json", "strings": "strings", "sync": "sync", "atomic": "sync/atomic", "io": "io", "bytes": "bytes",
+}
+
+// docLineDirectives reports each comment in src that go1.27.4's compiler reads
+// as a line directive (cmd/compile/doc.go, "Line Directives"): "//line " at
+// column 1 or "/*line " anywhere, with a colon after "line ". (line, col) is the
+// Markdown place of src's first byte (B-168).
+func docLineDirectives(file string, line, col int, src string) []docErr {
+	var out []docErr
+	fset := token.NewFileSet()
+	f := fset.AddFile("", -1, len(src))
+	var s scanner.Scanner
+	s.Init(f, []byte(src), nil, scanner.ScanComments)
+	for {
+		pos, tok, _ := s.Scan()
+		if tok == token.EOF {
+			return out
+		}
+		if tok != token.COMMENT {
+			continue
+		}
+		p := fset.PositionFor(pos, false) // go/scanner applies line directives itself
+		raw := src[p.Offset:]             // the comment as written: go/scanner drops a CR inside it
+		var text string
+		if strings.HasPrefix(raw, "//") {
+			raw, _, _ = strings.Cut(raw, "\n")
+			raw = strings.TrimSuffix(raw, "\r")
+			if p.Column != 1 {
+				continue
+			}
+			text = raw[2:]
+		} else {
+			end := strings.Index(raw, "*/")
+			if end < 0 {
+				continue // not closed: the compiler reports only that
+			}
+			raw, text = raw[:end+2], raw[2:end]
+		}
+		if strings.HasPrefix(text, "line ") && strings.Contains(text[len("line "):], ":") {
+			out = append(out, docErr{file, line + p.Line - 1, col + p.Column - 1, "line directive in a Go block is not supported: " + strconv.Quote(raw)})
+		}
+	}
 }
 
 // docEdit replaces src[from:to] with text.
@@ -1121,6 +1284,7 @@ func generate(b docBlock, k int) (string, error) {
 	const pkg = "package docblk\n"
 	var src string
 	var hoistLines int
+	var sigOff int // offset of the signature's "(" in src
 	if b.Mode == "decls" {
 		src = pkg + lineDir(b.First) + body
 	} else {
@@ -1129,16 +1293,35 @@ func generate(b docBlock, k int) (string, error) {
 		if hoistLines > 0 {
 			src += lineDir(b.First) + strings.Join(b.Lines[:hoistLines], "\n") + "\n"
 		}
-		src += lineDir(b.DirLine) + fmt.Sprintf("func docBlock%02d", k) + b.Sig + " {\n"
+		// The short /*line :L:C*/ form keeps the Markdown file of the //line
+		// before it, so a long checkout path never pushes a column past 255.
+		src += lineDir(b.DirLine) + fmt.Sprintf("func docBlock%02d/*line :%d:%d*/", k, b.DirLine, b.SigCol)
+		sigOff = len(src)
+		src += b.Sig + " {\n"
 		if hoistLines < len(b.Lines) {
 			src += lineDir(b.First+hoistLines) + strings.Join(b.Lines[hoistLines:], "\n") + "\n"
 		}
 		src += "}\n"
 	}
+	var edits []docEdit
+	if b.Mode == "func" {
+		// A line break and a column reset after each comma of the signature keep
+		// every physical header line short: the compiler stores at most column 255
+		// (cmd/internal/src/pos.go). A newline after a comma adds no semicolon.
+		sf := token.NewFileSet().AddFile("", -1, len(b.Sig))
+		var sc scanner.Scanner
+		sc.Init(sf, []byte(b.Sig), nil, 0)
+		for pos, tok, _ := sc.Scan(); tok != token.EOF; pos, tok, _ = sc.Scan() {
+			if tok == token.COMMA {
+				i := sf.Offset(pos)
+				edits = append(edits, docEdit{sigOff + i, sigOff + i + 1, fmt.Sprintf(",\n/*line :%d:%d*/", b.DirLine, b.SigCol+i+1)})
+			}
+		}
+	}
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "s.go", src, 0)
 	if err != nil {
-		return src, nil //nolint:nilerr // the compiler reports the syntax error at its Markdown line
+		return docApply(src, edits), nil //nolint:nilerr // the compiler reports the syntax error at its Markdown line
 	}
 	off := func(p token.Pos) int { return fset.PositionFor(p, false).Offset }
 	var fd *ast.FuncDecl // the wrapper, in func mode
@@ -1155,7 +1338,6 @@ func generate(b docBlock, k int) (string, error) {
 			shown = true
 		}
 	}
-	var edits []docEdit
 	var specs []string
 	if !shown {
 		for name := range docUnresolvedBases(f) {
@@ -1193,7 +1375,9 @@ func generate(b docBlock, k int) (string, error) {
 				alias[id.Name] = a
 				specs = append(specs, a+" "+strconv.Quote(p))
 			}
-			edits = append(edits, docEdit{off(id.Pos()), off(id.End()), alias[id.Name]})
+			// The reset puts the "." after the longer alias back at its Markdown column.
+			reset := fmt.Sprintf("/*line :%d:%d*/", b.DirLine, b.SigCol+off(id.End())-sigOff)
+			edits = append(edits, docEdit{off(id.Pos()), off(id.End()), alias[id.Name] + reset})
 			return true
 		})
 	}
@@ -1225,7 +1409,7 @@ func generate(b docBlock, k int) (string, error) {
 			}
 			end := fset.PositionFor(st.End(), true)
 			blanks := strings.TrimSuffix(strings.Repeat("_, ", len(names)), ", ")
-			text := fmt.Sprintf("; %s = %s /*line %s:%d:%d*/", blanks, strings.Join(names, ", "), b.Abs, end.Line, end.Column)
+			text := fmt.Sprintf("; %s = %s /*line :%d:%d*/", blanks, strings.Join(names, ", "), end.Line, end.Column)
 			edits = append(edits, docEdit{off(st.End()), off(st.End()), text})
 		}
 	}

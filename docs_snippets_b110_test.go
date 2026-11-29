@@ -1311,8 +1311,8 @@ func generate(b docBlock, k int) (string, error) {
 		// A line break and a column reset after each comma of the signature keep
 		// the physical header lines short: the compiler stores at most column 255
 		// (cmd/internal/src/pos.go). A newline after a comma adds no semicolon.
-		// A comma-free segment longer than that can still print a wrong column
-		// (backlog B-180).
+		// A comma-free segment whose generated line passes 254 bytes (the header
+		// and each alias add bytes) can still print a wrong column (backlog B-180).
 		sf := token.NewFileSet().AddFile("", -1, len(b.Sig))
 		var sc scanner.Scanner
 		sc.Init(sf, []byte(b.Sig), nil, 0)

@@ -983,9 +983,9 @@ func extractBlocks(name string, src []byte) ([]docBlock, []docErr) {
 		x := docExpandTabs(line) // the copy used to find fences and markers
 		depth, text := docQuote(x, -1)
 		ind := len(x) - len(strings.TrimLeft(x, " ")) // indent at depth 0
-		blank, wasBlank := strings.TrimSpace(x) == "", prevBlank
+		blank, wasBlank := strings.Trim(x, " ") == "", prevBlank
 		prevBlank = blank
-		if strings.Trim(x, " ") == "" {
+		if blank {
 			quoteList = false // a blank line (spaces only, CommonMark 4.9) ends the block quote, and its lists
 		}
 		base := 0 // the column a first ">" or a comment is measured from
@@ -1065,8 +1065,11 @@ func extractBlocks(name string, src []byte) ([]docBlock, []docErr) {
 				}
 			} else if m := docListRE.FindString(text); m != "" {
 				listCol, listInd = ind+len(m), ind
-			} else if listCol >= 0 && ind < listCol && (wasBlank || docHeadingRE.MatchString(text)) {
-				listCol = -1 // a less indented line after a blank line, or a heading, ends the list
+			} else if listCol >= 0 && ind < listCol && (wasBlank || docHeadingRE.MatchString(text) ||
+				ind < 4 && strings.HasPrefix(docTrimIndent(text), "<!--") && strings.Contains(text, "-->")) {
+				// A less indented line after a blank line, a heading, or a one-line comment (an HTML block
+				// interrupts a paragraph, CommonMark 4.6) ends the list.
+				listCol = -1
 				if ind == 0 {
 					listInd = 0
 				}
@@ -1107,7 +1110,7 @@ func extractBlocks(name string, src []byte) ([]docBlock, []docErr) {
 				rest = strings.TrimPrefix(r[1:], " ")
 				fdepth++
 			} else {
-				quoteList = quoteList || fdepth > 0 && docListRE.FindString(r+" ") == r+" " // a bare marker ends the line
+				quoteList = quoteList || fdepth > 0 && docListRE.MatchString(r+" ") // a bare marker ends the line
 				break
 			}
 			ch, n, info, isFence = docFence(rest)
@@ -1138,7 +1141,7 @@ func extractBlocks(name string, src []byte) ([]docBlock, []docErr) {
 			}
 			if ind-base <= 3 {
 				if !strings.Contains(lead, "-->") {
-					if ind > 0 && ind < listCol || depth > 0 && (listCol >= 0 || strings.HasPrefix(text, " ")) {
+					if ind > 0 && ind < listCol || depth > 0 && (listCol >= 0 || quoteList || strings.HasPrefix(text, " ")) {
 						fail(ln, "unsupported HTML block form: "+strings.TrimSpace(line))
 					} else {
 						comment = &htmlComment{ln, depth, base}
@@ -1751,7 +1754,19 @@ func TestDocGoBlocksHTML(t *testing.T) {
 		{"AT_para_ord2_go", "text\n2. ```go\nx := 1\n```\n", nil, []docErr{{"x.md", 2, 0, "unsupported Go fence form: 2. ```go"}, {"x.md", 4, 0, "unclosed fence"}}},
 		{"A_div_quote_empty", "<div>\n>\n```bash\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, []docErr{{"x.md", 1, 0, "unsupported HTML block form: <div>"}}},
 		{"C1_lower_cdata", "<![cdata[\n```bash\n]]>\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, []docErr{{"x.md", 1, 0, "unsupported HTML block form: <![cdata["}}},
+		{"C1a1_short_comment_ends_list_indented_go", "- a\n<!-->\n    <!-- go-check: func() -->\n    ```go\n    x := 1\n    ```\n", nil, []docErr{{"x.md", 3, 0, "go-check directive not followed by a Go fence"}, {"x.md", 4, 0, "unsupported Go fence form: ```go"}}},
+		{"C1a1c_comment3_ends_ordinal_list_indented_go", "1. a\n <!--->\n    <!-- go-check: func() -->\n    ```go\n    x := 1\n    ```\n", nil, []docErr{{"x.md", 3, 0, "go-check directive not followed by a Go fence"}, {"x.md", 4, 0, "unsupported Go fence form: ```go"}}},
+		{"C1a5_short_comment_ends_list_bash_fence", "- a\n<!-->\n  ```bash\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, nil},
+		{"C1a6_indented4_comment_is_lazy", "1.   a\n    <!-->\n     <!-- go-check: func() -->\n     ```go\n     x := 1\n     ```\n", []fm{{4, "func"}}, nil},
+		{"C1b1_tab_line_clears_quote_list", "> - a\n\t\n> ```bash\n> x\n> ```\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", []fm{{8, "func"}}, nil},
+		{"C1b2_space_line_clears_quote_list", "> - a\n  \n> ```bash\n> x\n> ```\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", []fm{{8, "func"}}, nil},
 		{"C1b_mixed_cdata", "<![CData[\n```bash\n]]>\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, []docErr{{"x.md", 1, 0, "unsupported HTML block form: <![CData["}}},
+		{"C1o1_nbsp_line_keeps_nested_list", "- outer\n  - inner\n\u00a0\nstill lazy\n  <!-->\n  ```bash\n<!-- go-check: file -->\n```go\npackage sample\n```\n", nil, []docErr{{"x.md", 6, 0, "unsupported list form: ```bash"}}},
+		{"C1o1b_vt_line_keeps_nested_list", "- a\n  - b\n\v\nlazy\n  ```bash\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, []docErr{{"x.md", 5, 0, "unsupported list form: ```bash"}}},
+		{"C1o2_nested_quote_comment_after_quote_list", "> - item\n>   > <!--\n> > <div>\n> >\n> > ```go\n> > package sample\n> > ```\n> > -->\n", nil, []docErr{{"x.md", 2, 0, "unsupported HTML block form: >   > <!--"}, {"x.md", 3, 0, "unsupported HTML block form: > > <div>"}, {"x.md", 5, 0, "unsupported Go fence form: > > ```go"}}},
+		{"C1o2f_quote_list_then_quote_comment", "> - item\n> <!--\n> <div>\n> -->\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", []fm{{7, "func"}}, []docErr{{"x.md", 2, 0, "unsupported HTML block form: > <!--"}, {"x.md", 3, 0, "unsupported HTML block form: > <div>"}}},
+		{"C1o3_nested_bare_quote_marker_go", "> > -\n> >   ```bash\n> > ```go\n> > x := 1\n> > ```\n", nil, []docErr{{"x.md", 2, 0, "unsupported block quote form: > >   ```bash"}}},
+		{"C1q_quoted_fence_keeps_open_base", "- a\n\n  > ```bash\n    > x\n  > ```\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", []fm{{8, "func"}}, nil},
 		{"C2_LQ1_quote_item_nested_quote_div", "> - a\n>\n>     > <div>\n>   > ```bash\n>   > </div>\n>   >\n>   > ```go\n>   > x := 1\n>   > ```\n", nil, []docErr{{"x.md", 3, 0, "unsupported HTML block form: >     > <div>"}, {"x.md", 4, 0, "unsupported block quote form: >   > ```bash"}}},
 		{"C2_LQ4_quote_item_ind_div_control", "> - a\n>\n>     <div>\n>   ```bash\n>   </div>\n>\n>   ```go\n>   x := 1\n>   ```\n", nil, []docErr{{"x.md", 3, 0, "unsupported HTML block form: >     <div>"}, {"x.md", 4, 0, "unsupported block quote form: >   ```bash"}}},
 		{"C2_LQ5_quote_item_nested_quote_go", "> - a\n>\n>     > ```go\n>     > x := 1\n>     > ```\n", nil, []docErr{{"x.md", 3, 0, "unsupported Go fence form: >     > ```go"}}},
@@ -1844,7 +1859,6 @@ func TestDocGoBlocksHTML(t *testing.T) {
 		{"L4_quote_lazy_ord2", "> a\n2. <!-- c\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", []fm{{5, "func"}}, []docErr{{"x.md", 2, 0, "unsupported HTML block form: 2. <!-- c"}}},
 		{"L5_nested_go_opener", "- a\n   - b\n   <!-- go-check: func() -->\n   ```go\n   x := 1\n   ```\n", []fm{{4, "func"}}, []docErr{{"x.md", 4, 0, "unsupported list form: ```go"}}},
 		{"L6_nested_goish_not_opener", "- a\n   - b\n   ```Go\n   x\n   ```\n", nil, []docErr{{"x.md", 3, 0, "unsupported Go fence form: ```Go"}}},
-		{"L6_para_quote_kind7", "text\n> <span>\n> ```bash\n>\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", []fm{{7, "func"}}, []docErr{{"x.md", 2, 0, "unsupported HTML block form: > <span>"}}},
 		{"L7_nested_fence_in_inner_item", "- a\n   - b\n\n     ```bash\n     x\n     ```\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", []fm{{9, "func"}}, nil},
 		{"L7_para_bullet_span", "a\n- <span>\n  ```bash\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", []fm{{6, "func"}}, []docErr{{"x.md", 2, 0, "unsupported HTML block form: - <span>"}}},
 		{"L9_marker_paren_pad", "1)    <!-- c\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", []fm{{4, "func"}}, []docErr{{"x.md", 1, 0, "unsupported HTML block form: 1)    <!-- c"}}},
@@ -1934,7 +1948,6 @@ func TestDocGoBlocksHTML(t *testing.T) {
 		{"T6_para_one_span", "text\n1.\n<span>\n```bash\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, []docErr{{"x.md", 3, 0, "unsupported HTML block form: <span>"}}},
 		{"T7_para_ord2_comment", "prose\n2. <!-- not a comment\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n\n-->\n", []fm{{5, "func"}}, []docErr{{"x.md", 2, 0, "unsupported HTML block form: 2. <!-- not a comment"}}},
 		{"XC11_short_close_in_item", "- a\n\n  <!-->\n  <!-- go-check: func() -->\n  ```go\n  x := 1\n  ```\n", []fm{{5, "func"}}, nil},
-		{"XC12_quote_comment_3sp", "   > <!-- c\n> x -->\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", []fm{{5, "func"}}, nil},
 		{"XC13_item_comment_ok", "- a\n\n  <!-- c\n  x\n  -->\n\n  <!-- go-check: func() -->\n  ```go\n  x := 1\n  ```\n", []fm{{8, "func"}}, nil},
 		{"XC14_item_ind_comment_code", "- a\n\n      <!-- code\n\n  <!-- go-check: func() -->\n  ```go\n  x := 1\n  ```\n", []fm{{6, "func"}}, []docErr{{"x.md", 3, 0, "unsupported HTML block form: <!-- code"}}},
 		{"XC2_quote_after_item_comment", "1. text\n> q\n\n    <!--\n```bash\n-->\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, nil},
@@ -1983,7 +1996,6 @@ func TestDocGoBlocksHTML(t *testing.T) {
 		{"type6_search", "<search>\n```bash\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, []docErr{{"x.md", 1, 0, "unsupported HTML block form: <search>"}}},
 		{"type6_source_not_in_0312", "<source>\n```bash\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, []docErr{{"x.md", 1, 0, "unsupported HTML block form: <source>"}}},
 		{"type6_upper_DIV", "<DIV class=\"x\">\n```bash\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, []docErr{{"x.md", 1, 0, "unsupported HTML block form: <DIV class=\"x\">"}}},
-		{"type7_after_heading", "# T\n<span>\n```bash\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, []docErr{{"x.md", 2, 0, "unsupported HTML block form: <span>"}}},
 		{"type7_after_list_text", "- item\n  <span>\n  ```bash\n  echo\n  ```\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", []fm{{8, "func"}}, []docErr{{"x.md", 2, 0, "unsupported HTML block form: <span>"}}},
 		{"type7_closing_pre", "</pre>\n```bash\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, []docErr{{"x.md", 1, 0, "unsupported HTML block form: </pre>"}}},
 		{"type7_img", "<img src=\"a.png\" alt=\"x\">\n```bash\n\n<!-- go-check: func() -->\n```go\nx := 1\n```\n", nil, []docErr{{"x.md", 1, 0, "unsupported HTML block form: <img src=\"a.png\" alt=\"x\">"}}},

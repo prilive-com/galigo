@@ -539,6 +539,9 @@ func TestDocGoBlocksLineDirective(t *testing.T) {
 		{"line_inner_cr", 10, 1, "//li\rne x:40", nil},
 		{"block_inner_cr", 10, 1, "/*li\rne x:52:2*/", nil},
 		{"unclosed", 10, 1, "/*line x:1:1", nil},
+		{"slash_opener", 10, 1, "x := 1 /*/ ordinary comment */", nil},
+		{"slash_opener_unclosed", 10, 1, "x := 1 /*/ not closed", nil},
+		{"slash_opener_dir", 10, 1, "x := /*/line x:1*/ /*line y:2*/ 1", []docErr{at(10, 20, "/*line y:2*/")}},
 		{"raw_string", 10, 1, "s := `\n//line x:1\n`", nil},
 		{"plain_comment", 10, 1, "// note: a colon", nil},
 	}
@@ -1146,11 +1149,11 @@ func docLineDirectives(file string, line, col int, src string) []docErr {
 			}
 			text = raw[2:]
 		} else {
-			end := strings.Index(raw, "*/")
+			end := strings.Index(raw[2:], "*/") // the closer starts after the opener: "/*/" is not closed
 			if end < 0 {
 				continue // not closed: the compiler reports only that
 			}
-			raw, text = raw[:end+2], raw[2:end]
+			raw, text = raw[:end+4], raw[2:end+2]
 		}
 		if strings.HasPrefix(text, "line ") && strings.Contains(text[len("line "):], ":") {
 			out = append(out, docErr{file, line + p.Line - 1, col + p.Column - 1, "line directive in a Go block is not supported: " + strconv.Quote(raw)})
@@ -1306,8 +1309,10 @@ func generate(b docBlock, k int) (string, error) {
 	var edits []docEdit
 	if b.Mode == "func" {
 		// A line break and a column reset after each comma of the signature keep
-		// every physical header line short: the compiler stores at most column 255
+		// the physical header lines short: the compiler stores at most column 255
 		// (cmd/internal/src/pos.go). A newline after a comma adds no semicolon.
+		// A comma-free segment longer than that can still print a wrong column
+		// (backlog B-180).
 		sf := token.NewFileSet().AddFile("", -1, len(b.Sig))
 		var sc scanner.Scanner
 		sc.Init(sf, []byte(b.Sig), nil, 0)

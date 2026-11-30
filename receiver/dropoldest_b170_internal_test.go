@@ -188,7 +188,9 @@ func (c *b170rCtx) took() []int {
 // late, or moves the offset only when the buffer has room, only with a buffer, only above offset 0, or only for one
 // error kind, gives a mixed state. The exit branch must be seen: if the select's choices are independent and uniform,
 // the correct code fails that check with a probability of about 2^-64 per leaf. A send is allowed, not required
-// (docs/architecture.md: while the poller stops it can still send an update when the channel has space).
+// (docs/architecture.md: while the poller stops it can still send an update when the channel has space). The exit
+// check pins the current design (one select that holds the exit and the send); no docs rule asks for the exit when a
+// send is ready, so a send-first design fails it and must change these rows.
 func TestB170ReadyExit(t *testing.T) {
 	for _, pol := range []struct {
 		name    string

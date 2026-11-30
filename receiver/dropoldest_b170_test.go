@@ -139,8 +139,10 @@ func TestB170ExitStopsBatch(t *testing.T) {
 			ids    []int // the first getUpdates batch
 			offset int   // the offset when the deliverer waits for 10000
 			room   bool  // Block only: the Err() hook makes room after the context exit was chosen (EXITROOM)
-			refill bool  // DropOldest only, exit cancel: 100 fills a buffer of 1; b164Refill refills each drop and
-			// cancels at the first; the Err() hook takes the refilled update after the exit was chosen
+			refill bool  // DropOldest only: 100 fills a buffer of 1 and b164Refill refills each drop, so the buffer stays
+			// full; at the first drop it cancels (cancel), waits for the deadline (deadline) or holds until Stop
+			// was called (stop). For the context exits the Err() hook takes the refilled update after the exit
+			// was chosen
 		}{
 			{"offset0", []int{10000, 10001}, 0, false, false},
 			{"offset101", []int{100, 10000, 10001}, 101, false, false},
@@ -159,8 +161,8 @@ func TestB170ExitStopsBatch(t *testing.T) {
 				if start.room && (!pol.buf || exit.stop) {
 					continue // the stop case calls nothing on the context, and DropOldest has no full buffer here
 				}
-				if start.refill && (pol.buf || exit.name != "cancel") {
-					continue // Block does not drop; Stop calls no Err(); the deadline exit is covered by the ready rows
+				if start.refill && pol.buf {
+					continue // Block does not drop
 				}
 				want := pol.want[min(start.offset, 1)]
 				t.Run(pol.name+"/"+start.name+"/"+exit.name, func(t *testing.T) {
@@ -192,8 +194,23 @@ func TestB170ExitStopsBatch(t *testing.T) {
 						cfg.UpdateDeliveryPolicy = pol.policy
 						var refill *b164Refill
 						if start.refill {
-							refill = &b164Refill{r: r, cancel: ctx.cancel}
+							refill = &b164Refill{r: r}
 							cfg.OnUpdateDropped = refill.dropped
+							switch {
+							case exit.stop:
+								refill.holdAt, refill.release = 1, make(chan struct{})
+							case exit.deadline > 0:
+								first := true // the hook runs on the poll goroutine only
+								cfg.OnUpdateDropped = func(id int, reason string) {
+									refill.dropped(id, reason)
+									if first {
+										first = false
+										<-bc.Context.Done() // the deadline has ended the context before the next select
+									}
+								}
+							default:
+								refill.cancel = ctx.cancel
+							}
 						}
 						rt := &b163RT{bodies: []string{b163Body(start.ids...)}}
 						p := receiver.NewPollingClient(tg.SecretToken("123:fake"), r.ch, slog.New(slog.DiscardHandler), cfg,
@@ -207,6 +224,10 @@ func TestB170ExitStopsBatch(t *testing.T) {
 						case exit.stop:
 							done := make(chan struct{})
 							go func() { p.Stop(); close(done) }()
+							if refill != nil {
+								synctest.Wait() // Stop closed the stop channel and waits for the poll goroutine
+								close(refill.release)
+							}
 							r.returned(done, "Stop")
 						case exit.deadline > 0:
 							wait = exit.deadline
@@ -259,12 +280,15 @@ func TestB170ExitStopsBatch(t *testing.T) {
 						if buffered && !start.room && !start.refill {
 							wantLeft = []int{100} // the full buffer keeps 100
 						}
+						if start.refill && exit.stop {
+							wantLeft = []int{199 + len(drops)} // the last refill: Stop calls no Err(), so the hook takes nothing
+						}
 						assert.Equal(t, wantLeft, left, "left in the channel after the exit")
 						calls, spin, taken := ctx.stats()
 						assert.False(t, spin, "spin guard fired")
 						if start.room {
 							assert.Equal(t, []int{100}, taken, "taken from the buffer after the exit was chosen")
-						} else if start.refill {
+						} else if start.refill && !exit.stop {
 							assert.Equal(t, []int{199 + len(drops)}, taken, "taken from the buffer after the exit was chosen")
 						} else {
 							assert.Empty(t, taken, "taken from the buffer")

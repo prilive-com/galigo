@@ -195,14 +195,24 @@ Running multiple replicas with the same token causes:
 
 ### Leader Election Example (Kubernetes)
 
+`RunOrDie` runs `OnStartedLeading` in its own goroutine and does not wait for it, so the callback may still be
+running when `RunOrDie` returns. It may also never run (this replica never got the lease), or start just after
+`RunOrDie` returned. The example below makes `running.Wait()` return only when no callback runs and none can start,
+so the bot is closed (or was never made) and the process can exit. Use new `stopped` and `running` values for each
+`RunOrDie` call.
+
 <!-- go-check: skip imports k8s.io/client-go, which is not a galigo dependency -->
 ```go
 import "k8s.io/client-go/tools/leaderelection"
 
-// RunOrDie does not wait for OnStartedLeading to return, so a process that exits right after RunOrDie
-// returns may exit before bot.Close has run.
 electionCtx, stopElection := context.WithCancel(ctx)
 defer stopElection()
+
+var (
+    mu      sync.Mutex
+    stopped bool           // set when RunOrDie has returned; a callback that starts later does nothing
+    running sync.WaitGroup // counts the callback while it owns the bot
+)
 
 leaderelection.RunOrDie(electionCtx, leaderelection.LeaderElectionConfig{
     Lock:          lock,
@@ -211,6 +221,15 @@ leaderelection.RunOrDie(electionCtx, leaderelection.LeaderElectionConfig{
     RetryPeriod:   2 * time.Second,
     Callbacks: leaderelection.LeaderCallbacks{
         OnStartedLeading: func(ctx context.Context) {
+            mu.Lock()
+            if stopped {
+                mu.Unlock()
+                return
+            }
+            running.Add(1)
+            mu.Unlock()
+            defer running.Done() // runs last: after bot.Close below
+
             // This replica starts polling after it gets the lease; ctx ends when it loses the lease. client-go does not
             // promise that only one replica polls at a time. This callback owns the bot: it makes it, starts it and closes it.
             bot, err := galigo.New(token, galigo.WithPolling(30, 100))
@@ -240,6 +259,12 @@ leaderelection.RunOrDie(electionCtx, leaderelection.LeaderElectionConfig{
         },
     },
 })
+
+// RunOrDie has returned, so the callback's ctx has ended. Wait until the callback has closed the bot.
+mu.Lock()
+stopped = true
+mu.Unlock()
+running.Wait()
 ```
 
 ## Polling vs Webhook

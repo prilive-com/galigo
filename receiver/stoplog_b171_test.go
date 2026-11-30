@@ -125,11 +125,12 @@ func b171Records(t *testing.T, log *testutil.LogRecorder, reason int) []string {
 // TestB171StopRecord: place x policy x cause. "delivery": the first getUpdates returns update 100 and nobody reads
 // the unbuffered channel, so the deliverer waits; the cause then ends that wait ("cancel" only: getUpdates waits on a
 // gate, the cause happens and its deadline passes, then the gate opens with update 100, so the deliverer sees a
-// cancel whose deadline time has passed). "top": the first getUpdates waits on
-// a gate; the cause happens, the gate opens, the empty batch is delivered, and the select at the top of the loop sees
-// the cause. With an empty batch the deliverer reads no policy, so the policies run the same code at "top"; they are
-// kept as a guard for a later policy-specific path (they also catch a top branch that reads the delivery timeout, or
-// the policy for Block or DropOldest; DropNewest has no row, since its deliverer never waits). The record follows Err(), not the context's cause, the presence of a deadline or the deadline's time:
+// cancel whose deadline time has passed). "top": the first getUpdates waits on a gate; the cause happens, the gate
+// opens, the empty batch is delivered, and the select at the top of the loop sees the cause. With an empty batch the
+// deliverer reads no policy, so the policies run the same code at "top"; they are kept as a guard for a later
+// policy-specific path (they also catch a top branch that reads the delivery timeout, or the policy for Block or
+// DropOldest; DropNewest has no row, since its deliverer never waits). The record follows Err(), not the context's
+// cause, the presence of a deadline or the deadline's time:
 // "cancel" cancels a child of a 1 s timed context with the cause DeadlineExceeded, and the parent's deadline then
 // passes too (before the deliverer or the top select runs); "cancel-plain" cancels a context with no deadline, with
 // the same cause; "deadline" uses a timeout whose cause is Canceled; "stop" runs on a context with a live deadline, and
@@ -218,9 +219,10 @@ func TestB171StopRecord(t *testing.T) {
 // At "delivery" b171Ctx tells which exit the deliverer took, and the record must name exactly that exit. At "top" the
 // record must be one of the two true texts. At both places both texts must be seen in 64 tries: if the choices are
 // independent and uniform, the correct code fails that check with a probability of about 2^-63 per leaf. The context
-// ends by "cancel" (a live 1 h deadline), "cancel-plain" (no deadline; cancelled with the cause DeadlineExceeded),
-// "cancel-past" (cancelled, then its 1 s deadline passes) or "deadline" (its 1 s deadline passes), so the Stop record
-// follows neither the deadline, nor its time, nor the context's cause.
+// ends by "cancel" (a live 1 h deadline; cancelled with the cause DeadlineExceeded), "cancel-plain" (no deadline;
+// cancelled with the cause DeadlineExceeded), "cancel-past" (cancelled, then its 1 s deadline passes) or "deadline"
+// (its 1 s deadline passes; the cause is Canceled), so the Stop record follows neither the deadline, nor its time, nor
+// the context's cause.
 func TestB171MixedReady(t *testing.T) {
 	type leaf struct {
 		place string
@@ -245,13 +247,18 @@ func TestB171MixedReady(t *testing.T) {
 						var parent context.Context
 						var cancel context.CancelFunc
 						switch end {
-						case "cancel": // a live deadline, so only the cancel ends the context
-							parent, cancel = context.WithTimeout(context.Background(), time.Hour)
+						case "cancel": // a live deadline, so only the cancel ends the context; Cause differs from Err
+							timed, cancelTimed := context.WithTimeout(context.Background(), time.Hour)
+							defer cancelTimed()
+							c, cancelCause := context.WithCancelCause(timed)
+							parent, cancel = c, func() { cancelCause(context.DeadlineExceeded) }
 						case "cancel-plain": // no deadline, and Cause differs from Err
 							c, cancelCause := context.WithCancelCause(context.Background())
 							parent, cancel = c, func() { cancelCause(context.DeadlineExceeded) }
-						default: // "cancel-past", "deadline": the 1 s deadline passes while getUpdates waits
+						case "cancel-past": // cancelled, then the 1 s deadline passes while getUpdates waits
 							parent, cancel = context.WithTimeout(context.Background(), time.Second)
+						default: // "deadline": the 1 s deadline passes while getUpdates waits; Cause differs from Err
+							parent, cancel = context.WithTimeoutCause(context.Background(), time.Second, context.Canceled)
 						}
 						defer cancel()
 						ctx := &b171Ctx{Context: parent}

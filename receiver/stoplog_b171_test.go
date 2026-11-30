@@ -133,24 +133,27 @@ func b171Records(t *testing.T, log *testutil.LogRecorder, reason int) []string {
 // cause, the presence of a deadline or the deadline's time:
 // "cancel" cancels a child of a 1 s timed context with the cause DeadlineExceeded, and the parent's deadline then
 // passes too (before the deliverer or the top select runs); "cancel-plain" cancels a context with no deadline, with
-// the same cause; "deadline" uses a timeout whose cause is Canceled; "stop" runs on a context with a live deadline, and
-// "stop-plain" on a context with no deadline.
+// the same cause; "deadline" uses a timeout whose cause is Canceled; "deadline-plain" is a plain timeout (Cause and Err
+// are both DeadlineExceeded, the case B-171 reports); "stop" runs on a context with a live deadline, and "stop-plain" on
+// a context with no deadline.
 func TestB171StopRecord(t *testing.T) {
 	stopRec := map[string]string{
-		"delivery/cancel":       "INFO stopping update delivery: context cancelled",
-		"delivery/cancel-plain": "INFO stopping update delivery: context cancelled",
-		"delivery/deadline":     "INFO stopping update delivery: context deadline exceeded",
-		"delivery/stop":         "INFO stopping update delivery: stop signal",
-		"delivery/stop-plain":   "INFO stopping update delivery: stop signal",
-		"top/cancel":            "INFO polling stopped: context cancelled",
-		"top/cancel-plain":      "INFO polling stopped: context cancelled",
-		"top/deadline":          "INFO polling stopped: context deadline exceeded",
-		"top/stop":              "INFO polling stopped: stop signal",
-		"top/stop-plain":        "INFO polling stopped: stop signal",
+		"delivery/cancel":         "INFO stopping update delivery: context cancelled",
+		"delivery/cancel-plain":   "INFO stopping update delivery: context cancelled",
+		"delivery/deadline":       "INFO stopping update delivery: context deadline exceeded",
+		"delivery/deadline-plain": "INFO stopping update delivery: context deadline exceeded",
+		"delivery/stop":           "INFO stopping update delivery: stop signal",
+		"delivery/stop-plain":     "INFO stopping update delivery: stop signal",
+		"top/cancel":              "INFO polling stopped: context cancelled",
+		"top/cancel-plain":        "INFO polling stopped: context cancelled",
+		"top/deadline":            "INFO polling stopped: context deadline exceeded",
+		"top/deadline-plain":      "INFO polling stopped: context deadline exceeded",
+		"top/stop":                "INFO polling stopped: stop signal",
+		"top/stop-plain":          "INFO polling stopped: stop signal",
 	}
 	for _, place := range []string{"delivery", "top"} {
 		for _, pol := range b171Pols {
-			for _, cause := range []string{"cancel", "cancel-plain", "deadline", "stop", "stop-plain"} {
+			for _, cause := range []string{"cancel", "cancel-plain", "deadline", "deadline-plain", "stop", "stop-plain"} {
 				t.Run(place+"/"+pol.name+"/"+cause, func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
 						var ctx context.Context
@@ -168,6 +171,10 @@ func TestB171StopRecord(t *testing.T) {
 							defer cancelCause(nil)
 						case "deadline":
 							c, cancelTimed := context.WithTimeoutCause(context.Background(), time.Second, context.Canceled)
+							defer cancelTimed()
+							ctx, end = c, func() { time.Sleep(2 * time.Second) }
+						case "deadline-plain": // a plain timeout: Cause == Err == DeadlineExceeded
+							c, cancelTimed := context.WithTimeout(context.Background(), time.Second)
 							defer cancelTimed()
 							ctx, end = c, func() { time.Sleep(2 * time.Second) }
 						case "stop": // Stop, on a context with a live deadline: the record must not follow the deadline's presence

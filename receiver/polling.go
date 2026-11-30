@@ -426,7 +426,11 @@ func (c *PollingClient) pollLoop(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			c.logger.Info("polling stopped: context cancelled")
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				c.logger.Info("polling stopped: context deadline exceeded")
+			} else {
+				c.logger.Info("polling stopped: context cancelled")
+			}
 			return
 		case <-c.stopCh:
 			c.logger.Info("polling stopped: stop signal")
@@ -463,9 +467,12 @@ func (c *PollingClient) pollLoop(ctx context.Context) {
 
 		// Deliver updates using configured policy
 		if err := c.deliverUpdates(ctx, updates); err != nil {
-			if errors.Is(err, context.Canceled) {
+			switch {
+			case errors.Is(err, context.Canceled):
 				c.logger.Info("stopping update delivery: context cancelled")
-			} else {
+			case errors.Is(err, context.DeadlineExceeded):
+				c.logger.Info("stopping update delivery: context deadline exceeded")
+			default:
 				c.logger.Info("stopping update delivery: stop signal")
 			}
 			return

@@ -250,8 +250,8 @@ leaderelection.RunOrDie(electionCtx, leaderelection.LeaderElectionConfig{
     },
 })
 
-// RunOrDie has returned, so the callback's ctx has ended. Wait until the callback has closed the bot; a callback that
-// starts after this call does nothing.
+// RunOrDie has returned, so the callback's ctx has ended. Wait until the callback has closed the bot; after this call
+// returns, a callback that starts does nothing.
 once.Do(func() {})
 ```
 

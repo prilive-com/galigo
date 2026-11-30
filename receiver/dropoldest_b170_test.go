@@ -10,7 +10,8 @@ package receiver_test
 // b170Ctx counts one call per select the deliverer enters: Done() called directly by the deliverer's select, or
 // (with a delivery timeout in deliverBlocking) the Deadline() call that context.WithTimeout makes on the Start
 // context. The counts assume one such call per select: a deliverer that also checks the context before its select
-// counts one more, as one that went on to 10001 does. The correct code reaches only 10000 after the updates before
+// counts one more, as one that went on to 10001 does; one that checks it at the top of the batch loop instead can
+// count one fewer. Such a design must change these counts. The correct code reaches only 10000 after the updates before
 // it. The rows reuse the B-163 helpers (dropoldest_b163_test.go): b163Row, b163RT, b163Body, and b164Refill
 // (dropoldest_b164_test.go). The first return of each exit is checked directly in dropoldest_b170_internal_test.go.
 

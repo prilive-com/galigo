@@ -4,7 +4,8 @@ package receiver
 // on ctx end or Stop, it must return the exit's error at once and keep the offset. These rows call deliverUpdate
 // directly, so they also see a wrong exit that returns nil and then handles the next update without a select (a fast
 // path), which the batch rows cannot see. TestB170ReadyExit also takes the exits at offset 101 while the buffer can
-// move (room to send, or an update to drop). The batch rows (deliverUpdates stops the batch) are in dropoldest_b170_test.go.
+// move (room to send, or an update to drop). TestB170StopBatchRoom runs deliverUpdates with Stop ready while the
+// buffer has room. The batch rows (deliverUpdates stops the batch) are in dropoldest_b170_test.go.
 
 import (
 	"context"
@@ -311,5 +312,69 @@ func TestB170ReadyExit(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// TestB170StopBatchRoom (O-C3-01, A-C3-02): Stop is closed before a Block batch [10000, 10001] starts, at offset 101,
+// with an empty buffer of 1, so the first select has the send and the stop ready. The correct code ends in one of two
+// states: the stop first (offset 101, nothing sent) or 10000 sent and then the stop at 10001 (the buffer is full;
+// offset 10001, [10000]). Both return the stop error. A deliverUpdates that goes on after the stop error while there is
+// room (or sends the rest without a select) sends 10001 past the unsent 10000: offset 10002, [10001]. No state rule
+// asks for either branch, so the 64 tries check only that every try ends in one of the two states.
+func TestB170StopBatchRoom(t *testing.T) {
+	for _, pol := range []struct {
+		name    string
+		timeout time.Duration // UpdateDeliveryTimeout
+	}{
+		{"block", 0},
+		{"block-timeout", 5 * time.Second},
+	} {
+		t.Run(pol.name+"/stop", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				for range 64 {
+					ctx, cancel := context.WithCancel(context.Background())
+					c := &PollingClient{
+						updates:         make(chan tg.Update, 1),
+						stopCh:          make(chan struct{}),
+						logger:          slog.New(slog.DiscardHandler),
+						deliveryPolicy:  DeliveryPolicyBlock,
+						deliveryTimeout: pol.timeout,
+					}
+					c.offset.Store(101)
+					close(c.stopCh)
+					batch := pollBatch{updates: []tg.Update{{UpdateID: 10000}, {UpdateID: 10001}}}
+					errc := make(chan error, 1)
+					go func() { errc <- c.deliverUpdates(ctx, batch) }()
+					synctest.Wait()
+					err, returned := b170iReturn(t, c, cancel, errc)
+					cancel()
+					if !returned {
+						return
+					}
+					var left []int
+					for more := true; more; {
+						select {
+						case u, ok := <-c.updates:
+							if !ok {
+								t.Error("the update channel is closed")
+								return
+							}
+							left = append(left, u.UpdateID)
+						default:
+							more = false
+						}
+					}
+					if !assert.EqualError(t, err, "stop signal received", "the batch's error") {
+						return
+					}
+					state := map[int64][]int{101: nil, 10001: {10000}}
+					want, ok := state[c.Offset()]
+					if !assert.True(t, ok, "Offset %d: it went on after the stop and passed an unsent update", c.Offset()) ||
+						!assert.Equal(t, want, left, "left in the channel at offset %d", c.Offset()) {
+						return
+					}
+				}
+			})
+		})
 	}
 }

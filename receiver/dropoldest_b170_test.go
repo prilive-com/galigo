@@ -5,12 +5,14 @@ package receiver_test
 // offset moves past an update that was not sent. The rows cover the deliverers that wait: deliverDropOldest
 // (DeliveryPolicyDropOldest, its inner select) and deliverBlocking (DeliveryPolicyBlock, the default policy), each
 // with no UpdateDeliveryTimeout and with the default 5 s, at offset 0 and at offset 101 (for Block also with a full
-// buffer that gets room after the exit was chosen). No reader is left for 10000, so the deliverer waits there, and
+// buffer that gets room after the exit was chosen; for DropOldest also with a buffer that b164Refill keeps full, so
+// the deliverer drops until it takes the exit). No reader is left for 10000, so the deliverer waits there, and
 // b170Ctx counts one call per select the deliverer enters: Done() called directly by the deliverer's select, or
 // (with a delivery timeout in deliverBlocking) the Deadline() call that context.WithTimeout makes on the Start
-// context. The correct code reaches only 10000 after the updates before it. The rows reuse the B-163 helpers
-// (dropoldest_b163_test.go): b163Row, b163RT, b163Body. The first return of each exit is checked directly in
-// dropoldest_b170_internal_test.go.
+// context. The counts assume one such call per select: a deliverer that also checks the context before its select
+// counts one more, as one that went on to 10001 does. The correct code reaches only 10000 after the updates before
+// it. The rows reuse the B-163 helpers (dropoldest_b163_test.go): b163Row, b163RT, b163Body, and b164Refill
+// (dropoldest_b164_test.go). The first return of each exit is checked directly in dropoldest_b170_internal_test.go.
 
 import (
 	"context"
@@ -18,6 +20,7 @@ import (
 	"net/http"
 	"runtime"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -124,7 +127,7 @@ func TestB170ExitStopsBatch(t *testing.T) {
 		timeout time.Duration // UpdateDeliveryTimeout
 		fn      string
 		buf     bool    // offset101 and room: 100 fills a buffer of 1 (else: a parked reader takes 100 from an unbuffered channel)
-		want    [][]int // Done() and Deadline() calls of the correct code, at offset0 and at offset101 / room
+		want    [][]int // Done() and Deadline() calls of the correct code, at offset0 and at offset101 / room (refill: counted)
 	}{
 		{"dropoldest", receiver.DeliveryPolicyDropOldest, 0, b163PollFn, false, [][]int{{1, 0}, {1, 0}}},
 		{"dropoldest-timeout", receiver.DeliveryPolicyDropOldest, 5 * time.Second, b163PollFn, false, [][]int{{1, 0}, {1, 0}}},
@@ -136,10 +139,13 @@ func TestB170ExitStopsBatch(t *testing.T) {
 			ids    []int // the first getUpdates batch
 			offset int   // the offset when the deliverer waits for 10000
 			room   bool  // Block only: the Err() hook makes room after the context exit was chosen (EXITROOM)
+			refill bool  // DropOldest only, exit cancel: 100 fills a buffer of 1; b164Refill refills each drop and
+			// cancels at the first; the Err() hook takes the refilled update after the exit was chosen
 		}{
-			{"offset0", []int{10000, 10001}, 0, false},
-			{"offset101", []int{100, 10000, 10001}, 101, false},
-			{"room", []int{100, 10000, 10001}, 101, true},
+			{"offset0", []int{10000, 10001}, 0, false, false},
+			{"offset101", []int{100, 10000, 10001}, 101, false, false},
+			{"room", []int{100, 10000, 10001}, 101, true, false},
+			{"refill", []int{100, 10000, 10001}, 101, false, true},
 		} {
 			for _, exit := range []struct {
 				name     string
@@ -153,10 +159,13 @@ func TestB170ExitStopsBatch(t *testing.T) {
 				if start.room && (!pol.buf || exit.stop) {
 					continue // the stop case calls nothing on the context, and DropOldest has no full buffer here
 				}
+				if start.refill && (pol.buf || exit.name != "cancel") {
+					continue // Block does not drop; Stop calls no Err(); the deadline exit is covered by the ready rows
+				}
 				want := pol.want[min(start.offset, 1)]
 				t.Run(pol.name+"/"+start.name+"/"+exit.name, func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
-						buffered := pol.buf && start.offset > 0
+						buffered := (pol.buf || start.refill) && start.offset > 0
 						ch := make(chan tg.Update)
 						if buffered {
 							ch = make(chan tg.Update, 1)
@@ -164,7 +173,7 @@ func TestB170ExitStopsBatch(t *testing.T) {
 						r := b163NewRow(t, ch)
 						bc := r.ctx(exit.deadline, nil) // its cancel is in r.cancels
 						ctx := &b170Ctx{Context: bc.Context, cancel: bc.cancel, fn: pol.fn}
-						if start.room {
+						if start.room || start.refill {
 							ctx.drain = r.ch
 						}
 						var got chan int
@@ -181,6 +190,11 @@ func TestB170ExitStopsBatch(t *testing.T) {
 						}
 						cfg := r.cfg(pol.timeout)
 						cfg.UpdateDeliveryPolicy = pol.policy
+						var refill *b164Refill
+						if start.refill {
+							refill = &b164Refill{r: r, cancel: ctx.cancel}
+							cfg.OnUpdateDropped = refill.dropped
+						}
 						rt := &b163RT{bodies: []string{b163Body(start.ids...)}}
 						p := receiver.NewPollingClient(tg.SecretToken("123:fake"), r.ch, slog.New(slog.DiscardHandler), cfg,
 							receiver.WithPollingHTTPClient(&http.Client{Transport: rt}))
@@ -204,7 +218,19 @@ func TestB170ExitStopsBatch(t *testing.T) {
 						}
 						assert.Equal(t, wait, time.Since(t0), "bubble time until the exit returned")
 						assert.False(t, p.Running(), "Running after the exit")
-						assert.Empty(t, r.drops.get(), "drops")
+						drops := r.drops.get()
+						if refill != nil { // 100 is dropped first, then each refilled update up to the one taken
+							_, refills := refill.counts()
+							want = []int{len(drops) + 1, 0}
+							wantDrops := []string{"100:channel_full_drop_oldest"}
+							for id := 200; id < 199+len(drops); id++ {
+								wantDrops = append(wantDrops, strconv.Itoa(id)+":channel_full_drop_oldest")
+							}
+							assert.Equal(t, wantDrops, drops, "drops")
+							assert.Equal(t, len(drops), refills, "refills")
+						} else {
+							assert.Empty(t, drops, "drops")
+						}
 						assert.Equal(t, []string{"0"}, rt.offsets(), "requests")
 						assert.EqualValues(t, start.offset, p.Offset(), "Offset")
 						if got != nil {
@@ -230,7 +256,7 @@ func TestB170ExitStopsBatch(t *testing.T) {
 							}
 						}
 						var wantLeft []int
-						if buffered && !start.room {
+						if buffered && !start.room && !start.refill {
 							wantLeft = []int{100} // the full buffer keeps 100
 						}
 						assert.Equal(t, wantLeft, left, "left in the channel after the exit")
@@ -238,10 +264,12 @@ func TestB170ExitStopsBatch(t *testing.T) {
 						assert.False(t, spin, "spin guard fired")
 						if start.room {
 							assert.Equal(t, []int{100}, taken, "taken from the buffer after the exit was chosen")
+						} else if start.refill {
+							assert.Equal(t, []int{199 + len(drops)}, taken, "taken from the buffer after the exit was chosen")
 						} else {
 							assert.Empty(t, taken, "taken from the buffer")
 						}
-						assert.Equal(t, want, calls, "selects the deliverer entered: Done() and Deadline() calls (one more: it went on to 10001)")
+						assert.Equal(t, want, calls, "selects the deliverer entered: Done() and Deadline() calls (one more: it went on to 10001, or checked the context before a select)")
 					})
 				})
 			}

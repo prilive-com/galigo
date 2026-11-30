@@ -113,8 +113,9 @@ func TestB170DirectExit(t *testing.T) {
 
 // b170iReturn reads the first return of a deliverUpdate that runs in a goroutine and sends its result to errc, after
 // synctest.Wait(). When nothing came, the row fails, both exits are opened (cancel, and stopCh closed if it is still
-// open) and the update channel is read for up to 20 s, so a late or waiting deliverer ends before the bubble does
-// (else synctest panics and hides the other rows). It reports whether the deliverer returned at the exit.
+// open) and the update channel is read (until it is closed) while it waits for the return, so a late deliverer ends
+// before the bubble does. A deliverer that never returns is reported by synctest (deadlock) or the test timeout. It
+// reports whether the deliverer returned at the exit.
 func b170iReturn(t *testing.T, c *PollingClient, cancel context.CancelFunc, errc <-chan error) (error, bool) {
 	t.Helper()
 	select {
@@ -129,15 +130,15 @@ func b170iReturn(t *testing.T, c *PollingClient, cancel context.CancelFunc, errc
 	default:
 		close(c.stopCh)
 	}
-	timeout := time.After(20 * time.Second)
+	updates := c.updates
 	for {
 		select {
 		case <-errc:
 			return nil, false
-		case <-c.updates:
-		case <-timeout:
-			t.Error("deliverUpdate did not return 20 s after both exits")
-			return nil, false
+		case _, ok := <-updates:
+			if !ok {
+				updates = nil // closed: a nil channel case never proceeds
+			}
 		}
 	}
 }
@@ -145,7 +146,7 @@ func b170iReturn(t *testing.T, c *PollingClient, cancel context.CancelFunc, errc
 // b170rCtx makes room in the update channel at its first Done() call: it takes one update (if there is one) and
 // records it. deliverDropOldest's outer send has no context case, so the first Done() call is made when its inner
 // select is entered, before that select chooses (Go spec, "Select statements": the operands are evaluated once, on
-// entry).
+// entry). A deliverer that calls Done() before that select (for example an early context check) moves the hook there.
 type b170rCtx struct {
 	context.Context
 	ch    chan tg.Update
@@ -185,8 +186,9 @@ func (c *b170rCtx) took() []int {
 // two exact states: the exit (its own error at once, offset 101, the buffer as it was after the hook, no drops) or
 // the send (nil, offset 10001, the buffer [10000], full: 100 dropped). A wrong exit that returns nil, the wrong error,
 // late, or moves the offset only when the buffer has room, only with a buffer, only above offset 0, or only for one
-// error kind, gives a mixed state. Both branches must be seen: if the select's choices are independent and uniform,
-// the correct code fails that check with a probability of about 2 * 2^-64 per leaf.
+// error kind, gives a mixed state. The exit branch must be seen: if the select's choices are independent and uniform,
+// the correct code fails that check with a probability of about 2^-64 per leaf. A send is allowed, not required
+// (docs/architecture.md: while the poller stops it can still send an update when the channel has space).
 func TestB170ReadyExit(t *testing.T) {
 	for _, pol := range []struct {
 		name    string
@@ -205,7 +207,7 @@ func TestB170ReadyExit(t *testing.T) {
 		for _, exit := range []string{"cancel", "deadline", "stop"} {
 			t.Run(pol.name+"/"+exit, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					exits, sends := 0, 0
+					exits := 0
 					for range 64 {
 						var parent context.Context
 						var cancel context.CancelFunc
@@ -274,7 +276,6 @@ func TestB170ReadyExit(t *testing.T) {
 								wantLeft = []int{100}
 							}
 						} else {
-							sends++
 							wantOffset, wantLeft = 10001, []int{10000}
 							if pol.fill && !pol.hook {
 								wantDrops = []int{100}
@@ -305,7 +306,6 @@ func TestB170ReadyExit(t *testing.T) {
 						}
 					}
 					assert.Positive(t, exits, "the exit branch was taken")
-					assert.Positive(t, sends, "the send branch was taken")
 				})
 			})
 		}

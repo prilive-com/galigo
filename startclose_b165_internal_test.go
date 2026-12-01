@@ -8,6 +8,7 @@ package galigo
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"math/rand/v2"
@@ -30,6 +31,10 @@ const (
 	b165BotStartMsg = "long polling started"
 	b165ClosedText  = "galigo: Start after Close"
 )
+
+// b173InitClosed is ErrBotClosed as package initialisation set it (B-173). It is set before any test runs, so a
+// test that compares with it sees a value that Start, Close or an earlier test replaced.
+var b173InitClosed = ErrBotClosed
 
 // b165BotRT: the receiver_test b165RT for this package. deleteWebhook call n closes delEntered[n-1] and waits for
 // delRelease[n-1] (true = ok, false = HTTP 500); getUpdates call n closes getEntered[n-1] and waits for a result
@@ -186,7 +191,7 @@ func TestB165RB1CloseDuringDelete(t *testing.T) {
 	})
 }
 
-// RB2: Start after Close returns an error and sends nothing.
+// RB2: Start after Close returns ErrBotClosed and sends nothing.
 func TestB165RB2StartAfterClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -198,6 +203,8 @@ func TestB165RB2StartAfterClose(t *testing.T) {
 		start := b162BotGo(func() { startErr = b.Start(ctx) })
 		require.True(t, b165Within(start, time.Hour), "Start after Close")
 		assert.EqualError(t, startErr, b165ClosedText, "Start after Close")
+		assert.ErrorIs(t, startErr, ErrBotClosed, "Start after Close: errors.Is")
+		assert.Same(t, b173InitClosed, startErr, "Start after Close: the init value")
 		deletes, gets := rt.stats()
 		assert.Equal(t, 0, deletes, "deleteWebhook calls")
 		assert.Equal(t, 0, gets, "getUpdates calls")
@@ -214,6 +221,9 @@ func TestB165RB3CloseWithWaitingStart(t *testing.T) {
 		defer func() { cancel(); _ = b.sender.Close() }()
 		require.NoError(t, b.Start(ctx))
 		b165BotEntered(t, rt.getEntered[0], "getUpdates call 1 did not begin")
+		aErr := b.Start(ctx) // B-173: a second Start on the open bot gets the receiver's refusal
+		assert.ErrorIs(t, aErr, receiver.ErrAlreadyRunning, "second Start on the open bot")
+		assert.NotErrorIs(t, aErr, ErrBotClosed, "second Start on the open bot")
 		b165Arm(lg, b165BotStartMsg)
 		defer lg.free()
 		stopA := b162BotGo(b.Stop)
@@ -226,6 +236,8 @@ func TestB165RB3CloseWithWaitingStart(t *testing.T) {
 		d := b162BotGo(func() { dErr = b.Start(ctx) })
 		require.True(t, b165Within(d, time.Minute), "Start D while Close stops the old loop")
 		assert.EqualError(t, dErr, b165ClosedText, "Start D after Close began")
+		assert.ErrorIs(t, dErr, ErrBotClosed, "Start D after Close began: errors.Is")
+		assert.Same(t, b173InitClosed, dErr, "Start D after Close began: the init value")
 		rt.getRelease[0] <- "[]"
 		require.True(t, b165Within(stopA, time.Hour), "Stop A after the old loop exited")
 		require.True(t, b165Within(start, time.Hour), "Start B after the old loop exited")
@@ -255,6 +267,8 @@ func TestB165RB5StartWhileCloseWaits(t *testing.T) {
 		c := b162BotGo(func() { cErr = b.Start(ctx) })
 		require.True(t, b165Within(c, time.Minute), "Start C while Close waits")
 		assert.EqualError(t, cErr, b165ClosedText, "Start C while Close waits")
+		assert.ErrorIs(t, cErr, ErrBotClosed, "Start C while Close waits: errors.Is")
+		assert.Same(t, b173InitClosed, cErr, "Start C while Close waits: the init value")
 		assert.False(t, b162BotDone(closed), "Close returned while an admitted Start was in its delete")
 		assert.True(t, b162Open(b.updates), "updates channel closed while an admitted Start was in its delete")
 		deletes, gets := rt.stats()
@@ -442,4 +456,67 @@ func b165WithinReal(ch <-chan struct{}, d time.Duration) bool {
 	case <-t.C:
 		return false
 	}
+}
+
+// B-173 R5: a Start that Close admitted keeps the receiver's error (the whole value, not ErrBotClosed), and a second
+// Start while the first deletes its webhook gets the receiver's refusal. The fake token and the fixture's
+// description share "b165", so the B-71 scrub prints "[REDACTED] delete failed".
+func TestB173AdmittedStartKeepsReceiverError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		rt := newB165BotRT(1, 0)
+		b := b165Bot(t, rt, &b162BotLog{}, true)
+		defer func() { cancel(); _ = b.sender.Close() }()
+		var startErr, closeErr error
+		start := b162BotGo(func() { startErr = b.Start(ctx) })
+		b165BotEntered(t, rt.delEntered[0], "deleteWebhook call 1 did not begin")
+		aErr := b.Start(ctx)
+		assert.ErrorIs(t, aErr, receiver.ErrAlreadyRunning, "second Start while the first deletes its webhook")
+		assert.NotErrorIs(t, aErr, ErrBotClosed, "second Start while the first deletes its webhook")
+		closed := b162BotGo(func() { closeErr = b.Close() })
+		synctest.Wait()
+		assert.False(t, b162BotDone(closed), "Close returned while an admitted Start was in its delete")
+		rt.delRelease[0] <- false
+		require.True(t, b165Within(start, time.Hour), "Start after the failed delete")
+		require.True(t, b165Within(closed, time.Hour), "Close after Start returned")
+		assert.EqualError(t, startErr, "failed to delete webhook: telegram API error 500: [REDACTED] delete failed",
+			"admitted Start")
+		var apiErr *receiver.APIError
+		require.ErrorAs(t, startErr, &apiErr, "admitted Start: the receiver's cause")
+		assert.Same(t, apiErr, errors.Unwrap(startErr), "admitted Start: the immediate cause")
+		assert.Equal(t, 500, apiErr.Code, "APIError.Code")
+		assert.NotErrorIs(t, startErr, ErrBotClosed, "admitted Start")
+		assert.NoError(t, closeErr, "Close")
+	})
+}
+
+// B-173 R7: a Start that waits for a stopping loop and was admitted before Close keeps its context error.
+func TestB173AdmittedStartKeepsCtxError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		ctxB, cancelB := context.WithCancel(context.Background())
+		rt, lg := newB165BotRT(0, 1), &b162BotLog{}
+		b := b165Bot(t, rt, lg, false)
+		defer func() { cancelB(); cancel(); _ = b.sender.Close() }()
+		require.NoError(t, b.Start(ctx))
+		b165BotEntered(t, rt.getEntered[0], "getUpdates call 1 did not begin")
+		stopA := b162BotGo(b.Stop)
+		synctest.Wait()
+		var bErr, closeErr error
+		start := b162BotGo(func() { bErr = b.Start(ctxB) })
+		synctest.Wait()
+		closed := b162BotGo(func() { closeErr = b.Close() })
+		synctest.Wait()
+		cancelB()
+		require.True(t, b165Within(start, time.Minute), "Start B after its context ended")
+		assert.ErrorIs(t, bErr, context.Canceled, "admitted Start B")
+		assert.EqualError(t, bErr, "context canceled", "admitted Start B")
+		assert.NotErrorIs(t, bErr, ErrBotClosed, "admitted Start B")
+		rt.getRelease[0] <- "[]"
+		require.True(t, b165Within(stopA, time.Hour), "Stop A after the old loop exited")
+		require.True(t, b165Within(closed, time.Hour), "Close after the old loop exited")
+		assert.NoError(t, closeErr, "Close")
+		assert.Equal(t, 1, lg.count(b165BotStartMsg), "start log lines")
+		assert.True(t, b162Closed(b.updates), "updates channel after Close")
+	})
 }

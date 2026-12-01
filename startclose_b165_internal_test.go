@@ -223,6 +223,7 @@ func TestB165RB3CloseWithWaitingStart(t *testing.T) {
 		b165BotEntered(t, rt.getEntered[0], "getUpdates call 1 did not begin")
 		aErr := b.Start(ctx) // B-173: a second Start on the open bot gets the receiver's refusal
 		assert.ErrorIs(t, aErr, receiver.ErrAlreadyRunning, "second Start on the open bot")
+		assert.Same(t, receiver.ErrAlreadyRunning, aErr, "second Start on the open bot: the receiver's value, unwrapped")
 		assert.NotErrorIs(t, aErr, ErrBotClosed, "second Start on the open bot")
 		b165Arm(lg, b165BotStartMsg)
 		defer lg.free()
@@ -472,6 +473,7 @@ func TestB173AdmittedStartKeepsReceiverError(t *testing.T) {
 		b165BotEntered(t, rt.delEntered[0], "deleteWebhook call 1 did not begin")
 		aErr := b.Start(ctx)
 		assert.ErrorIs(t, aErr, receiver.ErrAlreadyRunning, "second Start while the first deletes its webhook")
+		assert.Same(t, receiver.ErrAlreadyRunning, aErr, "second Start while the first deletes its webhook: the receiver's value, unwrapped")
 		assert.NotErrorIs(t, aErr, ErrBotClosed, "second Start while the first deletes its webhook")
 		closed := b162BotGo(func() { closeErr = b.Close() })
 		synctest.Wait()

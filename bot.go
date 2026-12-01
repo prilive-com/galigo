@@ -225,9 +225,8 @@ func New(token string, opts ...Option) (*Bot, error) {
 // a loop (Close stops such a loop before it returns). Start, Stop and Close may run at the same time. In polling mode,
 // after Close was called, Start returns [ErrBotClosed] and starts nothing: Close is final; make a new Bot instead (a
 // Start that runs at the same time as Close may return the receiver's result). In webhook mode Start does nothing and
-// returns nil. Code that runs on the poll goroutine (for example a log handler) must not call or
-// wait for Start, Stop or Close, and code that runs inside a Start call (its log handler, the HTTP client) must not
-// call or wait for Close.
+// returns nil. Code that runs on the poll goroutine (for example a log handler) must not call or wait for Start, Stop
+// or Close, and code that runs inside a Start call (its log handler, the HTTP client) must not call or wait for Close.
 func (b *Bot) Start(ctx context.Context) error {
 	if b.receiver != nil {
 		b.startMu.Lock()

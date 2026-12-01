@@ -29,3 +29,16 @@ func TestB173StartAfterClose(t *testing.T) {
 	assert.EqualError(t, galigo.ErrBotClosed, "galigo: Start after Close")
 	assert.Equal(t, reflect.TypeFor[error](), reflect.TypeOf(&galigo.ErrBotClosed).Elem())
 }
+
+// B-173 R8: an open bot started with an already cancelled context keeps the receiver's result (nil: the loop starts
+// and stops before its first request), never ErrBotClosed.
+func TestB173OpenBotStartKeepsResult(t *testing.T) {
+	bot, err := galigo.New("123456789:ABCdefGHIjklMNOpqrSTUvwxYZ", galigo.WithPolling(30, 100))
+	require.NoError(t, err)
+	defer func() { _ = bot.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err = bot.Start(ctx)
+	assert.NoError(t, err, "Start on an open bot")
+	assert.NotErrorIs(t, err, galigo.ErrBotClosed, "Start on an open bot")
+}

@@ -33,7 +33,7 @@ const (
 )
 
 // b173InitClosed is ErrBotClosed as package initialisation set it (B-173). It is set before any test runs, so a
-// test that compares with it sees a value that Start, Close or an earlier test replaced.
+// comparison with it catches a value that Start, Close or an earlier test replaced.
 var b173InitClosed = ErrBotClosed
 
 // b165BotRT: the receiver_test b165RT for this package. deleteWebhook call n closes delEntered[n-1] and waits for
@@ -510,6 +510,7 @@ func TestB173AdmittedStartKeepsCtxError(t *testing.T) {
 		cancelB()
 		require.True(t, b165Within(start, time.Minute), "Start B after its context ended")
 		assert.ErrorIs(t, bErr, context.Canceled, "admitted Start B")
+		assert.Same(t, context.Canceled, bErr, "admitted Start B: the receiver's value, unwrapped")
 		assert.EqualError(t, bErr, "context canceled", "admitted Start B")
 		assert.NotErrorIs(t, bErr, ErrBotClosed, "admitted Start B")
 		rt.getRelease[0] <- "[]"

@@ -473,7 +473,8 @@ func TestB173AdmittedStartKeepsReceiverError(t *testing.T) {
 		b165BotEntered(t, rt.delEntered[0], "deleteWebhook call 1 did not begin")
 		aErr := b.Start(ctx)
 		assert.ErrorIs(t, aErr, receiver.ErrAlreadyRunning, "second Start while the first deletes its webhook")
-		assert.Same(t, receiver.ErrAlreadyRunning, aErr, "second Start while the first deletes its webhook: the receiver's value, unwrapped")
+		assert.Same(t, receiver.ErrAlreadyRunning, aErr,
+			"second Start while the first deletes its webhook: the receiver's value, unwrapped")
 		assert.NotErrorIs(t, aErr, ErrBotClosed, "second Start while the first deletes its webhook")
 		closed := b162BotGo(func() { closeErr = b.Close() })
 		synctest.Wait()
@@ -514,6 +515,39 @@ func TestB173AdmittedStartKeepsCtxError(t *testing.T) {
 		assert.ErrorIs(t, bErr, context.Canceled, "admitted Start B")
 		assert.Same(t, context.Canceled, bErr, "admitted Start B: the receiver's value, unwrapped")
 		assert.EqualError(t, bErr, "context canceled", "admitted Start B")
+		assert.NotErrorIs(t, bErr, ErrBotClosed, "admitted Start B")
+		rt.getRelease[0] <- "[]"
+		require.True(t, b165Within(stopA, time.Hour), "Stop A after the old loop exited")
+		require.True(t, b165Within(closed, time.Hour), "Close after the old loop exited")
+		assert.NoError(t, closeErr, "Close")
+		assert.Equal(t, 1, lg.count(b165BotStartMsg), "start log lines")
+		assert.True(t, b162Closed(b.updates), "updates channel after Close")
+	})
+}
+
+// B-173 R9 (c3 O-C3-05): like R7, but Start B's context ends by its deadline: Start B keeps context.DeadlineExceeded.
+func TestB173AdmittedStartKeepsDeadlineError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		ctxB, cancelB := context.WithTimeout(context.Background(), time.Minute)
+		rt, lg := newB165BotRT(0, 1), &b162BotLog{}
+		b := b165Bot(t, rt, lg, false)
+		defer func() { cancelB(); cancel(); _ = b.sender.Close() }()
+		require.NoError(t, b.Start(ctx))
+		b165BotEntered(t, rt.getEntered[0], "getUpdates call 1 did not begin")
+		stopA := b162BotGo(b.Stop)
+		synctest.Wait()
+		var bErr, closeErr error
+		start := b162BotGo(func() { bErr = b.Start(ctxB) })
+		synctest.Wait()
+		closed := b162BotGo(func() { closeErr = b.Close() })
+		synctest.Wait()
+		time.Sleep(2 * time.Minute) // fake time: ctxB passes its deadline
+		require.True(t, b165Within(start, time.Minute), "Start B after its context ended")
+		assert.ErrorIs(t, bErr, context.DeadlineExceeded, "admitted Start B")
+		assert.IsType(t, context.DeadlineExceeded, bErr, "admitted Start B: the receiver's value, unwrapped")
+		assert.Equal(t, context.DeadlineExceeded, bErr, "admitted Start B: the receiver's value, unwrapped")
+		assert.EqualError(t, bErr, "context deadline exceeded", "admitted Start B")
 		assert.NotErrorIs(t, bErr, ErrBotClosed, "admitted Start B")
 		rt.getRelease[0] <- "[]"
 		require.True(t, b165Within(stopA, time.Hour), "Stop A after the old loop exited")

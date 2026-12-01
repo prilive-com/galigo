@@ -71,7 +71,7 @@ if errors.Is(err, tg.ErrBotBlocked) {
 
 | Error | Meaning | Recommended Action |
 |-------|---------|-------------------|
-| `galigo.ErrBotClosed` | The bot refused a polling `Bot.Start` because `Close` was called (a `Start` at the same time as `Close` may return the receiver's result) | Make a new `Bot` to poll again (Close is final) |
+| `galigo.ErrBotClosed` | The bot refused a polling `Bot.Start` because `Close` was called (a `Start` at the same time as `Close` may return the receiver's result) | Make a new `Bot` to poll again (`Close` is final) |
 
 ## Error Handling Patterns
 

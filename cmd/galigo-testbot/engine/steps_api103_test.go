@@ -34,8 +34,13 @@ func b65cGood() []tg.RichBlock {
 		tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{{Plain: "a"},
 			{Node: tg.RichTextButton{Type: "button", Button: tg.RichMessageButton{Text: tg.RichText{Plain: "n"}, CallbackData: "s74-node"}}}}}},
 		tg.RichBlockTable{Type: "table", IsCompact: true},
-		tg.RichBlockExpandableBlockQuotation{Type: "expandable_blockquote", Text: tg.RichText{Plain: "galigo 10.3 expandable"}},
+		b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Plain: "galigo 10.3 expandable"}}),
 	}
+}
+
+// b143Quote is a decoded expandable quotation with the Bot API 10.5 shape (B-143): it holds blocks.
+func b143Quote(blocks ...tg.RichBlock) tg.RichBlock {
+	return tg.RichBlockExpandableBlockQuotation{Type: "expandable_blockquote", Blocks: blocks}
 }
 
 // b65cButtons changes button i of block 0 in blocks.
@@ -45,26 +50,47 @@ func b65cButtons(blocks []tg.RichBlock, i int, change func(*tg.RichMessageButton
 	blocks[0] = row
 }
 
-// T-verify-ok
+// T-verify-ok: the quotation's first block is a paragraph with the text as a string, as one plain part, or followed
+// by another block (B-143).
 func TestB65C_VerifyRichAPI103Step(t *testing.T) {
-	step := &VerifyRichAPI103Step{}
-	f := &fake101d{}
-	rt := NewRuntime(f, testutil.TestChatID, testutil.TestUserID)
-	rt.LastMessage = api101dReply(api101dRich(b65cGood()...), "")
-	res, err := step.Execute(context.Background(), rt)
-	require.NoError(t, err)
-	assert.Equal(t, "verify rich message (10.3)", res.StepName)
-	assert.Equal(t, "sendRichMessage", res.Method)
-	assert.Equal(t, map[string]any{"message_id": api101dMsgID,
-		"checked": []string{"buttons", "text_button", "is_compact", "expandable_blockquote"}}, res.Evidence)
-	assert.Empty(t, res.MessageIDs)
-	assert.Empty(t, f.calls, "no API call")
-	assert.Empty(t, rt.CreatedMessages)
+	const want = "galigo 10.3 expandable"
+	cases := []struct {
+		name  string
+		quote tg.RichBlock
+	}{
+		{"plain", b65cGood()[3]},
+		{"one-part", b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{{Plain: want}}}})},
+		{"paragraph-then-divider", b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Plain: want}},
+			tg.RichBlockDivider{Type: "divider"})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			step := &VerifyRichAPI103Step{}
+			f := &fake101d{}
+			rt := NewRuntime(f, testutil.TestChatID, testutil.TestUserID)
+			blocks := b65cGood()
+			blocks[3] = tc.quote
+			rt.LastMessage = api101dReply(api101dRich(blocks...), "")
+			res, err := step.Execute(context.Background(), rt)
+			require.NoError(t, err)
+			assert.Equal(t, "verify rich message (10.3)", res.StepName)
+			assert.Equal(t, "sendRichMessage", res.Method)
+			assert.Equal(t, map[string]any{"message_id": api101dMsgID,
+				"checked": []string{"buttons", "text_button", "is_compact", "expandable_blockquote"}}, res.Evidence)
+			assert.Empty(t, res.MessageIDs)
+			assert.Empty(t, f.calls, "no API call")
+			assert.Empty(t, rt.CreatedMessages)
+		})
+	}
 }
 
 // T-verify-each: one row per condition, each the good value with one thing broken; the error names it exactly.
 func TestB65C_VerifyRichAPI103StepEach(t *testing.T) {
-	const pre = "verify rich message: "
+	const (
+		pre       = "verify rich message: "
+		quoteText = "galigo 10.3 expandable"
+		quoteErr  = pre + `the quotation paragraph text is not "galigo 10.3 expandable"`
+	)
 	divider := tg.RichBlockDivider{Type: "divider"}
 	rows := []struct {
 		name   string
@@ -139,12 +165,65 @@ func TestB65C_VerifyRichAPI103StepEach(t *testing.T) {
 		}, pre + "the table is not compact"},
 		{"block 3 not expandable", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock { b[3] = divider; return b },
 			pre + "block 3 is tg.RichBlockDivider, want tg.RichBlockExpandableBlockQuotation"},
-		{"quotation text", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
-			b[3] = tg.RichBlockExpandableBlockQuotation{Type: "expandable_blockquote", Text: tg.RichText{Plain: "x"}}
+		// B-143: the quotation holds blocks; its first block must be a paragraph with exactly the text.
+		{"quotation blocks nil", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock { b[3] = b143Quote(); return b },
+			pre + "the quotation has no blocks"},
+		{"quotation blocks empty", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = tg.RichBlockExpandableBlockQuotation{Type: "expandable_blockquote", Blocks: tg.RichBlocks{}}
 			return b
-		}, pre + `quotation text "x", want "galigo 10.3 expandable"`},
+		}, pre + "the quotation has no blocks"},
+		{"quotation block 0 divider", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(divider, tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Plain: quoteText}})
+			return b
+		}, pre + "quotation block 0 is tg.RichBlockDivider, want tg.RichBlockParagraph"},
+		{"quotation text wrong", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Plain: "x"}})
+			return b
+		}, quoteErr},
+		{"quotation one part wrong", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{{Plain: "x"}}}})
+			return b
+		}, quoteErr},
+		{"quotation two parts", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{{Plain: quoteText}, {Plain: ""}}}})
+			return b
+		}, quoteErr},
+		{"quotation node part", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{
+				{Node: tg.RichTextBold{Type: "bold", Text: tg.RichText{Plain: quoteText}}}}}})
+			return b
+		}, quoteErr},
+		{"quotation parts empty", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{}}})
+			return b
+		}, quoteErr},
+		// The text must be exact (both forms): extra text or space at either end, or other letter case, is refused.
+		{"quotation text extra", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Plain: quoteText + " "}})
+			return b
+		}, quoteErr},
+		{"quotation one part extra", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{{Plain: quoteText + " "}}}})
+			return b
+		}, quoteErr},
+		{"quotation text lead", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Plain: " " + quoteText}})
+			return b
+		}, quoteErr},
+		{"quotation one part lead", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{{Plain: " " + quoteText}}}})
+			return b
+		}, quoteErr},
+		{"quotation text case", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Plain: "Galigo 10.3 expandable"}})
+			return b
+		}, quoteErr},
+		{"quotation one part case", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{{Plain: "Galigo 10.3 expandable"}}}})
+			return b
+		}, quoteErr},
 	}
-	require.Len(t, rows, 19)
+	require.Len(t, rows, 32)
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			f := &fake101d{}
@@ -154,7 +233,9 @@ func TestB65C_VerifyRichAPI103StepEach(t *testing.T) {
 			if rt.LastMessage != nil && rt.LastMessage.RichMessage != nil {
 				rt.LastMessage.RichMessage.Blocks = blocks
 			}
-			res, err := (&VerifyRichAPI103Step{}).Execute(context.Background(), rt)
+			var res *StepResult
+			var err error
+			assert.NotPanics(t, func() { res, err = (&VerifyRichAPI103Step{}).Execute(context.Background(), rt) })
 			assert.EqualError(t, err, r.want)
 			assert.False(t, IsSkip(err))
 			require.NotNil(t, res)

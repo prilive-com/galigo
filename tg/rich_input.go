@@ -142,11 +142,12 @@ type InputRichBlockBlockQuotation struct {
 	Credit *RichText        `json:"credit,omitempty"`
 }
 
-// InputRichBlockExpandableBlockQuotation is a block quotation that is shown collapsed and can be expanded (Bot API
-// 10.3).
+// InputRichBlockExpandableBlockQuotation is a block quotation that is shown collapsed and can be expanded,
+// corresponding to the HTML tag <blockquote> with the custom attribute "expandable" (Bot API 10.3; Blocks since Bot
+// API 10.5, which replaced the field text). Nil Blocks is sent as null, as in InputRichBlockBlockQuotation.
 type InputRichBlockExpandableBlockQuotation struct {
-	Text   RichText  `json:"text"`
-	Credit *RichText `json:"credit,omitempty"`
+	Blocks []InputRichBlock `json:"blocks"`
+	Credit *RichText        `json:"credit,omitempty"`
 }
 
 // InputRichBlockPullQuotation is a quotation with centered text, loosely corresponding to the HTML tag <aside> (Bot
@@ -270,6 +271,9 @@ func (b InputRichBlockBlockQuotation) MarshalJSON() ([]byte, error) {
 
 // MarshalJSON encodes the block with "type":"expandable_blockquote".
 func (b InputRichBlockExpandableBlockQuotation) MarshalJSON() ([]byte, error) {
+	if err := checkInputRichBlockDepth([]InputRichBlock{b}, 0); err != nil {
+		return nil, err
+	}
 	type t InputRichBlockExpandableBlockQuotation
 	return marshalInputRichBlock("expandable_blockquote", t(b))
 }
@@ -356,6 +360,9 @@ func (b InputRichBlockList) inputRichBlockChildren() [][]InputRichBlock {
 	return listItemBlocks(b.Items)
 }
 func (b InputRichBlockBlockQuotation) inputRichBlockChildren() [][]InputRichBlock {
+	return [][]InputRichBlock{b.Blocks}
+}
+func (b InputRichBlockExpandableBlockQuotation) inputRichBlockChildren() [][]InputRichBlock {
 	return [][]InputRichBlock{b.Blocks}
 }
 func (b InputRichBlockCollage) inputRichBlockChildren() [][]InputRichBlock {

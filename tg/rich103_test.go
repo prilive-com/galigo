@@ -37,9 +37,12 @@ const (
 	rich103Probe05 = `{"blocks":[{"type":"expandable_blockquote","text":"galigo 65c expandable","credit":"credit"}]}`
 	rich103Probe06 = `{"blocks":[{"type":"paragraph","text":["galigo 65c html ",{"type":"button","button":{"text":"Copy","copy_text":{"text":"x"}}}]},{"type":"buttons","buttons":[{"text":"Off","disabled":{}},{"text":"url","url":"https://t.me/"}],"align":"right"}]}`
 	rich103Probe07 = `{"blocks":[{"type":"paragraph","text":"galigo 65c document"},{"type":"document","document":{"file_name":"f0.txt","mime_type":"text/plain","file_id":"BQAC-fake-doc","file_unique_id":"AgAD-fake","file_size":26}}]}`
-	rich103Probe08 = `{"blocks":[{"type":"document","document":{"file_name":"f0.txt","mime_type":"text/plain","file_id":"BQAC-fake-doc","file_unique_id":"AgAD-fake","file_size":26},"caption":{"text":"galigo 65c doc caption"}}]}`
-	rich103Raw2_02 = `{"blocks":[{"type":"buttons","buttons":[{"text":"s","switch_inline_query":""},{"text":"c","switch_inline_query_current_chat":""}]}]}`
-	rich103Raw2_03 = `{"blocks":[{"type":"buttons","buttons":[{"text":"h","switch_inline_query_chosen_chat":{"query":"","allow_user_chats":true,"allow_bot_chats":false,"allow_group_chats":false,"allow_channel_chats":false}}]}]}`
+	// rich103Probe105 is a Bot API 10.5 expandable quotation (B-143): blocks of several kinds, a typed media child, an
+	// unknown kind, and the old quote-level text beside blocks, which galigo ignores.
+	rich103Probe105 = `{"blocks":[{"type":"expandable_blockquote","blocks":[{"type":"paragraph","text":"a"},{"type":"list","items":[{"label":"-","blocks":[{"type":"paragraph","text":"b"}]}]},{"type":"blockquote","blocks":[{"type":"paragraph","text":"c"}]},{"type":"expandable_blockquote","blocks":[{"type":"paragraph","text":"d"}],"credit":"e"},{"type":"photo","photo":[{"file_id":"AgAC-fake","file_unique_id":"AQAD-fake","width":90,"height":90}]},{"type":"z_future","k":1}],"text":"legacy","credit":"galigo"}]}`
+	rich103Probe08  = `{"blocks":[{"type":"document","document":{"file_name":"f0.txt","mime_type":"text/plain","file_id":"BQAC-fake-doc","file_unique_id":"AgAD-fake","file_size":26},"caption":{"text":"galigo 65c doc caption"}}]}`
+	rich103Raw2_02  = `{"blocks":[{"type":"buttons","buttons":[{"text":"s","switch_inline_query":""},{"text":"c","switch_inline_query_current_chat":""}]}]}`
+	rich103Raw2_03  = `{"blocks":[{"type":"buttons","buttons":[{"text":"h","switch_inline_query_chosen_chat":{"query":"","allow_user_chats":true,"allow_bot_chats":false,"allow_group_chats":false,"allow_channel_chats":false}}]}]}`
 )
 
 var rich103Doc = tg.Document{FileID: "BQAC-fake-doc", FileUniqueID: "AgAD-fake", FileName: "f0.txt", MimeType: "text/plain", FileSize: 26}
@@ -108,9 +111,23 @@ func TestB65C_DecodeProbes(t *testing.T) {
 				{Text: rtp103("b"), Align: "left", VAlign: "top"},
 			}}, IsStriped: true, IsCompact: true},
 		}},
+		// The Bot API 10.3 form: Bot API 10.5 replaced text with blocks, so text is ignored (B-143).
 		{"expand/p05", rich103Probe05, tg.RichBlocks{
-			tg.RichBlockExpandableBlockQuotation{Type: "expandable_blockquote", Text: rt103("galigo 65c expandable"),
-				Credit: rtp103("credit")},
+			tg.RichBlockExpandableBlockQuotation{Type: "expandable_blockquote", Credit: rtp103("credit")},
+		}},
+		{"expand/105", rich103Probe105, tg.RichBlocks{
+			tg.RichBlockExpandableBlockQuotation{Type: "expandable_blockquote", Blocks: tg.RichBlocks{
+				tg.RichBlockParagraph{Type: "paragraph", Text: rt103("a")},
+				tg.RichBlockList{Type: "list", Items: []tg.RichBlockListItem{{Label: "-", Blocks: tg.RichBlocks{
+					tg.RichBlockParagraph{Type: "paragraph", Text: rt103("b")}}}}},
+				tg.RichBlockBlockQuotation{Type: "blockquote", Blocks: tg.RichBlocks{
+					tg.RichBlockParagraph{Type: "paragraph", Text: rt103("c")}}},
+				tg.RichBlockExpandableBlockQuotation{Type: "expandable_blockquote", Blocks: tg.RichBlocks{
+					tg.RichBlockParagraph{Type: "paragraph", Text: rt103("d")}}, Credit: rtp103("e")},
+				tg.RichBlockPhoto{Type: "photo", Photo: []tg.PhotoSize{
+					{FileID: "AgAC-fake", FileUniqueID: "AQAD-fake", Width: 90, Height: 90}}},
+				tg.RichBlockUnknown{Type: "z_future", Raw: json.RawMessage(`{"type":"z_future","k":1}`)},
+			}, Credit: rtp103("galigo")},
 		}},
 		{"document/p08", rich103Probe08, tg.RichBlocks{
 			tg.RichBlockDocument{Type: "document", Document: rich103Doc,
@@ -157,7 +174,7 @@ func TestB65C_DecodeNested(t *testing.T) {
 // T-dec-old-inputs: the unknown-kind inputs the older tests used now decode into their 10.3 kind (PLAN §9).
 func TestB65C_DecodeOldInputs(t *testing.T) {
 	assert.Equal(t, tg.RichBlocks{
-		tg.RichBlockExpandableBlockQuotation{Type: "expandable_blockquote"},
+		tg.RichBlockExpandableBlockQuotation{Type: "expandable_blockquote", Blocks: tg.RichBlocks{}},
 		tg.RichBlockDocument{Type: "document"},
 	}, rich103Blocks(t, `{"blocks":[{"type":"expandable_blockquote","blocks":[]},{"type":"document"}]}`))
 	var rt tg.RichText
@@ -204,13 +221,13 @@ func TestB65C_DecodeWrongNonRich(t *testing.T) {
 	}
 }
 
-// T-dec-wrong-rich: a RichText field never fails, so the kind decodes and the field holds unknowns.
+// T-dec-wrong-rich: a RichText or RichBlocks field never fails, so the kind decodes and the field holds unknowns.
 func TestB65C_DecodeWrongRich(t *testing.T) {
-	got := rich103Blocks(t, `{"blocks":[{"type":"expandable_blockquote","text":5,"credit":[1,{"x":1}]},`+
+	got := rich103Blocks(t, `{"blocks":[{"type":"expandable_blockquote","blocks":5,"credit":[1,{"x":1}]},`+
 		`{"type":"buttons","buttons":[{"text":5,"url":"u"}]}]}`)
 	assert.Equal(t, tg.RichBlocks{
 		tg.RichBlockExpandableBlockQuotation{Type: "expandable_blockquote",
-			Text: tg.RichText{Node: tg.RichTextUnknown{Raw: json.RawMessage(`5`)}},
+			Blocks: tg.RichBlocks{tg.RichBlockUnknown{Raw: json.RawMessage(`5`)}},
 			Credit: &tg.RichText{Parts: []tg.RichText{
 				{Node: tg.RichTextUnknown{Raw: json.RawMessage(`1`)}},
 				{Node: tg.RichTextUnknown{Raw: json.RawMessage(`{"x":1}`)}},
@@ -323,9 +340,10 @@ func TestB65C_EncodeBlocks(t *testing.T) {
 		in   any
 		want string
 	}{
-		{"expand", tg.InputRichBlockExpandableBlockQuotation{Text: rt103("q")}, `{"type":"expandable_blockquote","text":"q"}`},
-		{"expand/credit", tg.InputRichBlockExpandableBlockQuotation{Text: rt103("q"), Credit: rtp103("c")},
-			`{"type":"expandable_blockquote","text":"q","credit":"c"}`},
+		{"expand", tg.InputRichBlockExpandableBlockQuotation{Blocks: []tg.InputRichBlock{tg.InputRichBlockParagraph{Text: rt103("q")}}},
+			`{"type":"expandable_blockquote","blocks":[{"type":"paragraph","text":"q"}]}`},
+		{"expand/credit", tg.InputRichBlockExpandableBlockQuotation{Blocks: []tg.InputRichBlock{tg.InputRichBlockParagraph{Text: rt103("q")}},
+			Credit: rtp103("c")}, `{"type":"expandable_blockquote","blocks":[{"type":"paragraph","text":"q"}],"credit":"c"}`},
 		{"document", tg.InputRichBlockDocument{Document: fake102e{Type: "document", Media: "BQAC-fake-doc"},
 			Caption: &tg.RichBlockCaption{Text: rt103("c")}},
 			`{"type":"document","document":{"type":"document","media":"BQAC-fake-doc"},"caption":{"text":"c"}}`},

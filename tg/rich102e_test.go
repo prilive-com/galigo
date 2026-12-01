@@ -132,7 +132,7 @@ func TestAPI102E_BlockJSON(t *testing.T) {
 				assert.Equal(t, r.want, string(outp), "pointer block")
 			})
 		}
-		// Inside each of the five containers the media block encodes unchanged (media blocks are leaves).
+		// Inside each of the six containers the media block encodes unchanged (media blocks are leaves).
 		b := k.make(m, nil)
 		bj := pre + mj + `}`
 		containers := []struct {
@@ -143,6 +143,8 @@ func TestAPI102E_BlockJSON(t *testing.T) {
 			{"collage", tg.InputRichBlockCollage{Blocks: []tg.InputRichBlock{b, b}}, `{"type":"collage","blocks":[` + bj + `,` + bj + `]}`},
 			{"slideshow", tg.InputRichBlockSlideshow{Blocks: []tg.InputRichBlock{b}}, `{"type":"slideshow","blocks":[` + bj + `]}`},
 			{"blockquote", tg.InputRichBlockBlockQuotation{Blocks: []tg.InputRichBlock{b}}, `{"type":"blockquote","blocks":[` + bj + `]}`},
+			{"expandable_blockquote", tg.InputRichBlockExpandableBlockQuotation{Blocks: []tg.InputRichBlock{b}},
+				`{"type":"expandable_blockquote","blocks":[` + bj + `]}`},
 			{"details", tg.InputRichBlockDetails{Summary: tg.RichText{Plain: "s"}, Blocks: []tg.InputRichBlock{b}},
 				`{"type":"details","summary":"s","blocks":[` + bj + `]}`},
 			{"list", tg.InputRichBlockList{Items: []tg.InputRichBlockListItem{{Blocks: []tg.InputRichBlock{b}}}},

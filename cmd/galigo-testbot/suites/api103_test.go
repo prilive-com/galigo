@@ -49,7 +49,8 @@ func TestB65C_S74Steps(t *testing.T) {
 				{Node: tg.RichTextButton{Type: "button", Button: tg.RichMessageButton{Text: text("node"), CallbackData: "s74-node"}}}}}},
 			tg.InputRichBlockTable{Cells: [][]tg.RichBlockTableCell{{
 				{Text: &a, Align: "left", VAlign: "top"}, {Text: &b, Align: "left", VAlign: "top"}}}, IsCompact: true},
-			tg.InputRichBlockExpandableBlockQuotation{Text: text("galigo 10.3 expandable"), Credit: &tg.RichText{Plain: "galigo"}},
+			tg.InputRichBlockExpandableBlockQuotation{Blocks: []tg.InputRichBlock{
+				tg.InputRichBlockParagraph{Text: text("galigo 10.3 expandable")}}, Credit: &tg.RichText{Plain: "galigo"}},
 		}}, WantBlocks: []string{"buttons", "paragraph", "table", "expandable_blockquote"}},
 		&engine.VerifyRichAPI103Step{},
 		&engine.SendRichMessageStep{RichMessage: tg.InputRichMessage{
@@ -156,6 +157,36 @@ func TestB65C_S74RunVerifyFails(t *testing.T) {
 	assert.Contains(t, res.Error, "block 1 has no button node with callback data")
 	assert.Len(t, f.sent, 1)
 	assert.Equal(t, [][2]int64{{testutil.TestChatID, 741}}, f.deleted)
+}
+
+// B-wire (B-143): S74's first step through engine.SenderAdapter and sender.Client against a mock HTTP server. The
+// reply is fixed (it does not echo the request) and has the Bot API 10.5 shape, so the step passes; the sent
+// expandable quotation holds the paragraph, with no quote-level text.
+func TestB143_S74FirstSendWire(t *testing.T) {
+	server := testutil.NewMockServer(t)
+	server.On("/bot"+testutil.TestToken+"/sendRichMessage", func(w http.ResponseWriter, _ *http.Request) {
+		testutil.ReplyOK(w, json.RawMessage(`{"message_id":741,"date":1,"chat":{"id":1,"type":"private"},"rich_message":{"blocks":[`+
+			`{"type":"buttons","buttons":[{"text":"cb","callback_data":"s74"}]},`+
+			`{"type":"paragraph","text":"p"},`+
+			`{"type":"table","cells":[[{"text":"a"}]]},`+
+			`{"type":"expandable_blockquote","blocks":[{"type":"paragraph","text":"mock reply"}]}]}}`))
+	})
+	rt := engine.NewRuntime(engine.NewSenderAdapter(testutil.NewTestClient(t, server.BaseURL())), testutil.TestChatID, testutil.TestUserID)
+	step := S74_RichAPI103().Steps()[0]
+	require.IsType(t, &engine.SendRichMessageStep{}, step)
+	_, err := step.Execute(context.Background(), rt)
+	require.NoError(t, err)
+	require.Equal(t, 1, server.CaptureCount())
+	server.LastCapture().AssertPath(t, "/bot"+testutil.TestToken+"/sendRichMessage")
+	var body struct {
+		RichMessage struct {
+			Blocks []json.RawMessage `json:"blocks"`
+		} `json:"rich_message"`
+	}
+	server.LastCapture().BodyJSON(t, &body)
+	require.Len(t, body.RichMessage.Blocks, 4)
+	assert.JSONEq(t, `{"type":"expandable_blockquote","blocks":[{"type":"paragraph","text":"galigo 10.3 expandable"}],"credit":"galigo"}`,
+		string(body.RichMessage.Blocks[3]))
 }
 
 // Bot API 10.3 reply markup, S75 (B-65 65d, TEST-PLAN §5, rows T-sc, T-run and T-run-noleak).

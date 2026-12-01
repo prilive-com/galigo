@@ -39,7 +39,8 @@ func b65cServer(t *testing.T) (*testutil.MockTelegramServer, *sender.Client) {
 
 func b65cRT(s string) tg.RichText { return tg.RichText{Plain: s} }
 
-// b65cBlocks are the five 10.3 blocks the rows send; b65cBlocksJSON is their encoding, written out.
+// b65cBlocks are the five 10.3 blocks the rows send; b65cBlocksJSON is their encoding, written out. The expandable
+// quotation has the Bot API 10.5 shape (B-143): blocks, here a paragraph and a nested quotation; b143QuoteJSON is it.
 func b65cBlocks() []tg.InputRichBlock {
 	cell, credit := b65cRT("x"), b65cRT("c")
 	return []tg.InputRichBlock{
@@ -50,7 +51,9 @@ func b65cBlocks() []tg.InputRichBlock {
 		tg.InputRichBlockParagraph{Text: tg.RichText{Parts: []tg.RichText{b65cRT("a"),
 			{Node: tg.RichTextButton{Type: "button", Button: tg.RichMessageButton{Text: b65cRT("b"), CallbackData: "n"}}}}}},
 		tg.InputRichBlockTable{Cells: [][]tg.RichBlockTableCell{{{Text: &cell, Align: "left", VAlign: "top"}}}, IsCompact: true},
-		tg.InputRichBlockExpandableBlockQuotation{Text: b65cRT("q"), Credit: &credit},
+		tg.InputRichBlockExpandableBlockQuotation{Blocks: []tg.InputRichBlock{tg.InputRichBlockParagraph{Text: b65cRT("q")},
+			tg.InputRichBlockBlockQuotation{Blocks: []tg.InputRichBlock{tg.InputRichBlockParagraph{Text: b65cRT("b")}}}},
+			Credit: &credit},
 		tg.InputRichBlockDocument{Document: sender.NewInputMediaDocument(sender.FromFileID("BQAC-fake-doc")),
 			Caption: &tg.RichBlockCaption{Text: b65cRT("d")}},
 	}
@@ -60,8 +63,11 @@ const b65cBlocksJSON = `[{"type":"buttons","buttons":[{"text":"cb","style":"prim
 	`{"text":"cp","copy_text":{"text":"galigo"}}],"align":"center"},` +
 	`{"type":"paragraph","text":["a",{"type":"button","button":{"text":"b","callback_data":"n"}}]},` +
 	`{"type":"table","cells":[[{"text":"x","align":"left","valign":"top"}]],"is_compact":true},` +
-	`{"type":"expandable_blockquote","text":"q","credit":"c"},` +
+	b143QuoteJSON + `,` +
 	`{"type":"document","document":{"type":"document","media":"BQAC-fake-doc"},"caption":{"text":"d"}}]`
+
+const b143QuoteJSON = `{"type":"expandable_blockquote","blocks":[{"type":"paragraph","text":"q"},` +
+	`{"type":"blockquote","blocks":[{"type":"paragraph","text":"b"}]}],"credit":"c"}`
 
 // b65cCall runs one caller against a fresh mock server and returns the one request it sent, decoded.
 func b65cCall(t *testing.T, c api102dCaller, rm tg.InputRichMessage) (string, map[string]string, map[string]wireFile) {
@@ -120,11 +126,12 @@ func TestB65C_EphemeralDocumentUpload(t *testing.T) {
 }
 
 // T-s-doc-block-upload (B-61 for the document block): an upload in the document block is refused before any request,
-// as a pointer and inside a collage beside an upload in the media list (the form path), on each caller.
+// as a pointer, inside a collage beside an upload in the media list, and inside an expandable quotation (B-143) alone
+// and beside an upload in the media list, on each caller. Each is refused while the request is built.
 // TestAPI102E_UploadElsewhereRefused and TestB65B_EditTextRichBlockUpload have the plain value form.
 func TestB65C_DocumentBlockUploadRefused(t *testing.T) {
 	for _, c := range b65cCallers {
-		for _, k := range []string{"pointer", "in-collage-beside-list-upload"} {
+		for _, k := range []string{"pointer", "in-collage-beside-list-upload", "in-expandable", "in-expandable-beside-list-upload"} {
 			t.Run(c.name+"/"+k, func(t *testing.T) {
 				var cnt api102eCounter
 				rm := tg.InputRichMessage{}
@@ -136,6 +143,13 @@ func TestB65C_DocumentBlockUploadRefused(t *testing.T) {
 					rm.Blocks = []tg.InputRichBlock{tg.InputRichBlockCollage{Blocks: []tg.InputRichBlock{
 						tg.InputRichBlockDocument{Document: sender.NewInputMediaDocument(cnt.reader("x"))}}}}
 					rm.Media = []tg.InputRichMessageMedia{{ID: "u", Media: sender.NewInputMediaPhoto(sender.FromBytes([]byte("p"), "p.jpg"))}}
+				case "in-expandable", "in-expandable-beside-list-upload":
+					rm.Blocks = []tg.InputRichBlock{tg.InputRichBlockExpandableBlockQuotation{Blocks: []tg.InputRichBlock{
+						tg.InputRichBlockParagraph{Text: b65cRT("q")},
+						tg.InputRichBlockDocument{Document: sender.NewInputMediaDocument(cnt.reader("x"))}}}}
+					if k == "in-expandable-beside-list-upload" {
+						rm.Media = []tg.InputRichMessageMedia{{ID: "u", Media: sender.NewInputMediaPhoto(sender.FromBytes([]byte("p"), "p.jpg"))}}
+					}
 				}
 				server, client := b65cServer(t)
 				err := c.call(context.Background(), client, rm)

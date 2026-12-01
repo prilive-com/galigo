@@ -100,7 +100,7 @@ func TestAPI102D_Marker(t *testing.T) {
 		assert.False(t, reflect.TypeOf(v).Implements(it), reflect.TypeOf(v).Name())
 	}
 
-	// Census: in the package source, exactly the 16 types declare the marker, and exactly the five containers
+	// Census: in the package source, exactly the 16 types declare the marker, and exactly the six containers
 	// declare the children method of the depth walk. A marker on any other type (a read-side block) fails here.
 	receivers := map[string][]string{}
 	files, err := filepath.Glob("*.go")
@@ -138,7 +138,7 @@ func TestAPI102D_Marker(t *testing.T) {
 	assert.Equal(t, want, receivers["inputRichBlock"], "the types that declare inputRichBlock")
 	slices.Sort(receivers["inputRichBlockChildren"])
 	assert.Equal(t, []string{"InputRichBlockBlockQuotation", "InputRichBlockCollage", "InputRichBlockDetails",
-		"InputRichBlockList", "InputRichBlockSlideshow"}, receivers["inputRichBlockChildren"],
+		"InputRichBlockExpandableBlockQuotation", "InputRichBlockList", "InputRichBlockSlideshow"}, receivers["inputRichBlockChildren"],
 		"the types that declare inputRichBlockChildren")
 }
 
@@ -199,6 +199,16 @@ func TestAPI102D_BlockJSON(t *testing.T) {
 		{"blockquote/full", tg.InputRichBlockBlockQuotation{Blocks: []tg.InputRichBlock{para("q1"), para("q2")}, Credit: rtp102d("c1")},
 			`{"type":"blockquote","blocks":[{"type":"paragraph","text":"q1"},{"type":"paragraph","text":"q2"}],"credit":"c1"}`},
 		{"blockquote/min", tg.InputRichBlockBlockQuotation{}, `{"type":"blockquote","blocks":null}`},
+		// Bot API 10.5 (B-143): an expandable quotation holds blocks, also other containers.
+		{"expandable_blockquote/full", tg.InputRichBlockExpandableBlockQuotation{Blocks: []tg.InputRichBlock{para("q1"),
+			tg.InputRichBlockBlockQuotation{Blocks: []tg.InputRichBlock{para("q2")}},
+			tg.InputRichBlockExpandableBlockQuotation{Blocks: []tg.InputRichBlock{para("q3")}},
+			tg.InputRichBlockList{Items: []tg.InputRichBlockListItem{{Blocks: []tg.InputRichBlock{para("q4")}}}}},
+			Credit: rtp102d("c1")},
+			`{"type":"expandable_blockquote","blocks":[{"type":"paragraph","text":"q1"},{"type":"blockquote","blocks":[{"type":"paragraph","text":"q2"}]},{"type":"expandable_blockquote","blocks":[{"type":"paragraph","text":"q3"}]},{"type":"list","items":[{"blocks":[{"type":"paragraph","text":"q4"}]}]}],"credit":"c1"}`},
+		{"expandable_blockquote/min", tg.InputRichBlockExpandableBlockQuotation{}, `{"type":"expandable_blockquote","blocks":null}`},
+		{"expandable_blockquote/empty", tg.InputRichBlockExpandableBlockQuotation{Blocks: []tg.InputRichBlock{}},
+			`{"type":"expandable_blockquote","blocks":[]}`},
 		{"pullquote/full", tg.InputRichBlockPullQuotation{Text: rt102d("pq"), Credit: rtp102d("pc")},
 			`{"type":"pullquote","text":"pq","credit":"pc"}`},
 		{"pullquote/min", tg.InputRichBlockPullQuotation{}, `{"type":"pullquote","text":""}`},
@@ -338,7 +348,7 @@ var rich102dShape = map[string][]rich101dField{
 	"InputRichBlockMap": {{"Location", "tg.Location", "location"}, {"Zoom", "*int", "zoom,omitempty"}, {"Width", "*int", "width,omitempty"},
 		{"Height", "*int", "height,omitempty"}, {"Caption", "*tg.RichBlockCaption", "caption,omitempty"}},
 	"InputRichBlockThinking":                 {{"Text", "tg.RichText", "text"}},
-	"InputRichBlockExpandableBlockQuotation": {{"Text", "tg.RichText", "text"}, {"Credit", "*tg.RichText", "credit,omitempty"}},
+	"InputRichBlockExpandableBlockQuotation": {{"Blocks", "[]tg.InputRichBlock", "blocks"}, {"Credit", "*tg.RichText", "credit,omitempty"}},
 	"InputRichBlockButtons":                  {{"Buttons", "[]tg.RichMessageButton", "buttons"}, {"Align", "string", "align,omitempty"}},
 	"InputRichBlockListItem": {{"Blocks", "[]tg.InputRichBlock", "blocks"}, {"HasCheckbox", "bool", "has_checkbox,omitempty"},
 		{"IsChecked", "bool", "is_checked,omitempty"}, {"Value", "*int", "value,omitempty"}, {"Type", "string", "type,omitempty"}},
@@ -408,12 +418,15 @@ type (
 	w102dQuote struct {
 		tg.InputRichBlockBlockQuotation
 	}
+	w102dExpand struct {
+		tg.InputRichBlockExpandableBlockQuotation
+	}
 	w102dCollage   struct{ tg.InputRichBlockCollage }
 	w102dSlideshow struct{ tg.InputRichBlockSlideshow }
 	w102dDetails   struct{ tg.InputRichBlockDetails }
 )
 
-// rich102dContainers builds each of the five containers around children, as a value and wrapped in a caller type.
+// rich102dContainers builds each of the six containers around children, as a value and wrapped in a caller type.
 var rich102dContainers = []struct {
 	name    string
 	make    func([]tg.InputRichBlock) tg.InputRichBlock
@@ -438,6 +451,17 @@ var rich102dContainers = []struct {
 		},
 		func() (tg.InputRichBlock, func([]tg.InputRichBlock)) {
 			p := &tg.InputRichBlockBlockQuotation{}
+			return p, func(c []tg.InputRichBlock) { p.Blocks = c }
+		}},
+	{"expandable_blockquote",
+		func(c []tg.InputRichBlock) tg.InputRichBlock {
+			return tg.InputRichBlockExpandableBlockQuotation{Blocks: c}
+		},
+		func(c []tg.InputRichBlock) tg.InputRichBlock {
+			return w102dExpand{tg.InputRichBlockExpandableBlockQuotation{Blocks: c}}
+		},
+		func() (tg.InputRichBlock, func([]tg.InputRichBlock)) {
+			p := &tg.InputRichBlockExpandableBlockQuotation{}
 			return p, func(c []tg.InputRichBlock) { p.Blocks = c }
 		}},
 	{"collage",
@@ -503,8 +527,8 @@ func TestAPI102D_Depth(t *testing.T) {
 		for _, c := range rich102dContainers {
 			names = append(names, c.name)
 		}
-		require.Equal(t, []string{"list", "blockquote", "collage", "slideshow", "details"}, names)
-		require.Len(t, rich102dDepthRows(), 85)
+		require.Equal(t, []string{"list", "blockquote", "expandable_blockquote", "collage", "slideshow", "details"}, names)
+		require.Len(t, rich102dDepthRows(), 101)
 		for _, r := range rich102dDepthRows() {
 			assert.Contains(t, string(out), "--- PASS: TestAPI102D_Depth/"+r+" ", r)
 		}

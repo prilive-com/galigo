@@ -130,23 +130,36 @@ func TestAPI102D_Validation(t *testing.T) {
 	}
 }
 
-// T-sb-3: an inline result carries blocks unchecked (D4): blocks with html is sent as given.
+// T-sb-3: an inline result carries blocks unchecked (D4): blocks with html is sent as given; also an expandable
+// quotation with the Bot API 10.5 shape (B-143).
 func TestAPI102D_AnswerInlineQueryBlocks(t *testing.T) {
-	server := testutil.NewMockServer(t)
-	api101dOnResult(server, "answerInlineQuery", "true")
-	client := testutil.NewTestClient(t, server.BaseURL())
-	err := client.AnswerInlineQuery(context.Background(), sender.AnswerInlineQueryRequest{InlineQueryID: "q",
-		Results: []tg.InlineQueryResult{&tg.InlineQueryResultArticle{Type: "article", ID: "1", Title: "t",
-			InputMessageContent: tg.InputRichMessageContent{RichMessage: tg.InputRichMessage{HTML: "h", Blocks: api102dBlocks}}}}})
-	require.NoError(t, err)
-	var body struct {
-		Results []struct {
-			InputMessageContent json.RawMessage `json:"input_message_content"`
-		} `json:"results"`
+	cases := []struct {
+		name   string
+		blocks []tg.InputRichBlock
+		want   string
+	}{
+		{"blocks", api102dBlocks, api102dBlocksJSON},
+		{"expandable_blockquote", b65cBlocks()[3:4], `[` + b143QuoteJSON + `]`},
 	}
-	server.LastCapture().BodyJSON(t, &body)
-	require.Len(t, body.Results, 1)
-	assert.JSONEq(t, `{"rich_message":{"html":"h","blocks":`+api102dBlocksJSON+`}}`, string(body.Results[0].InputMessageContent))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := testutil.NewMockServer(t)
+			api101dOnResult(server, "answerInlineQuery", "true")
+			client := testutil.NewTestClient(t, server.BaseURL())
+			err := client.AnswerInlineQuery(context.Background(), sender.AnswerInlineQueryRequest{InlineQueryID: "q",
+				Results: []tg.InlineQueryResult{&tg.InlineQueryResultArticle{Type: "article", ID: "1", Title: "t",
+					InputMessageContent: tg.InputRichMessageContent{RichMessage: tg.InputRichMessage{HTML: "h", Blocks: tc.blocks}}}}})
+			require.NoError(t, err)
+			var body struct {
+				Results []struct {
+					InputMessageContent json.RawMessage `json:"input_message_content"`
+				} `json:"results"`
+			}
+			server.LastCapture().BodyJSON(t, &body)
+			require.Len(t, body.Results, 1)
+			assert.JSONEq(t, `{"rich_message":{"html":"h","blocks":`+tc.want+`}}`, string(body.Results[0].InputMessageContent))
+		})
+	}
 }
 
 // api102dChildEnv makes the test binary run T-sb-4 itself under a small stack limit (see tg's TestAPI102D_Depth).

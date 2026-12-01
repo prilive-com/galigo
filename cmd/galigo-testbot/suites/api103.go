@@ -28,7 +28,8 @@ func s74Blocks() []tg.InputRichBlock {
 			{Node: tg.RichTextButton{Type: "button",
 				Button: tg.RichMessageButton{Text: s68Text("node"), CallbackData: "s74-node"}}}}}},
 		tg.InputRichBlockTable{Cells: [][]tg.RichBlockTableCell{{cell("a"), cell("b")}}, IsCompact: true},
-		tg.InputRichBlockExpandableBlockQuotation{Text: s68Text("galigo 10.3 expandable"), Credit: &tg.RichText{Plain: "galigo"}},
+		tg.InputRichBlockExpandableBlockQuotation{Blocks: []tg.InputRichBlock{
+			tg.InputRichBlockParagraph{Text: s68Text("galigo 10.3 expandable")}}, Credit: &tg.RichText{Plain: "galigo"}},
 	}
 }
 

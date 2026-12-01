@@ -108,9 +108,10 @@ func (c *Client) PromoteChatMemberWithRights(ctx context.Context, chatID tg.Chat
 }
 
 // DemoteChatMember removes all admin privileges from a user.
-// It sends false for every right except is_anonymous, can_post_stories, can_edit_stories, can_delete_stories and
-// can_manage_topics, which it omits. The Bot API asks a demote to pass false for all of them; the open-source Bot
-// API server reads an omitted right as false, so it treats the request the same.
+// The Bot API asks a demote to pass false for all boolean parameters. DemoteChatMember sends false for all of them
+// except is_anonymous, can_post_stories, can_edit_stories, can_delete_stories and can_manage_topics, which it
+// omits. The open-source Bot API server reads each of these five, when omitted, as false, so the request is a full
+// demote there.
 func (c *Client) DemoteChatMember(ctx context.Context, chatID tg.ChatID, userID int64) error {
 	if err := validateChatID(chatID); err != nil {
 		return err

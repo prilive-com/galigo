@@ -197,7 +197,7 @@ func TestB65C_VerifyRichAPI103StepEach(t *testing.T) {
 			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{}}})
 			return b
 		}, quoteErr},
-		// The text must be exact: not only start with the wanted text, and no trailing space (both forms).
+		// The text must be exact (both forms): extra text or space at either end, or other letter case, is refused.
 		{"quotation text extra", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
 			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Plain: quoteText + " "}})
 			return b
@@ -206,8 +206,24 @@ func TestB65C_VerifyRichAPI103StepEach(t *testing.T) {
 			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{{Plain: quoteText + " "}}}})
 			return b
 		}, quoteErr},
+		{"quotation text lead", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Plain: " " + quoteText}})
+			return b
+		}, quoteErr},
+		{"quotation one part lead", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{{Plain: " " + quoteText}}}})
+			return b
+		}, quoteErr},
+		{"quotation text case", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Plain: "Galigo 10.3 expandable"}})
+			return b
+		}, quoteErr},
+		{"quotation one part case", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{{Plain: "Galigo 10.3 expandable"}}}})
+			return b
+		}, quoteErr},
 	}
-	require.Len(t, rows, 28)
+	require.Len(t, rows, 32)
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			f := &fake101d{}

@@ -70,6 +70,8 @@ func (c *Client) PromoteChatMember(ctx context.Context, chatID tg.ChatID, userID
 
 // PromoteChatMemberWithRights promotes a user with the given rights.
 // This is a convenience method that applies ChatAdministratorRights.
+// If CanManageDirectMessages is the only right set to true (and IsAnonymous is false), the call in a supergroup
+// may demote an administrator; see WithCanManageDirectMessages.
 func (c *Client) PromoteChatMemberWithRights(ctx context.Context, chatID tg.ChatID, userID int64, rights tg.ChatAdministratorRights) error {
 	if err := validateChatID(chatID); err != nil {
 		return err
@@ -106,6 +108,10 @@ func (c *Client) PromoteChatMemberWithRights(ctx context.Context, chatID tg.Chat
 }
 
 // DemoteChatMember removes all admin privileges from a user.
+// The Bot API asks a demote to pass false for all boolean parameters. DemoteChatMember sends false for all of them
+// except is_anonymous, can_post_stories, can_edit_stories, can_delete_stories and can_manage_topics, which it
+// omits. The open-source Bot API server reads each of these five, when omitted, as false, so the request is a full
+// demote there.
 func (c *Client) DemoteChatMember(ctx context.Context, chatID tg.ChatID, userID int64) error {
 	if err := validateChatID(chatID); err != nil {
 		return err

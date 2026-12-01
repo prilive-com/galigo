@@ -197,8 +197,17 @@ func TestB65C_VerifyRichAPI103StepEach(t *testing.T) {
 			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{}}})
 			return b
 		}, quoteErr},
+		// The text must be exact, not only start with the wanted text (both forms).
+		{"quotation text extra", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Plain: quoteText + " x"}})
+			return b
+		}, quoteErr},
+		{"quotation one part extra", func(_ *Runtime, b []tg.RichBlock) []tg.RichBlock {
+			b[3] = b143Quote(tg.RichBlockParagraph{Type: "paragraph", Text: tg.RichText{Parts: []tg.RichText{{Plain: quoteText + " x"}}}})
+			return b
+		}, quoteErr},
 	}
-	require.Len(t, rows, 26)
+	require.Len(t, rows, 28)
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			f := &fake101d{}

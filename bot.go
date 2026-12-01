@@ -33,8 +33,10 @@ type Bot struct {
 	starts  sync.WaitGroup
 }
 
-// errBotClosed is returned by Start in polling mode after Close began.
-var errBotClosed = errors.New("galigo: Start after Close")
+// ErrBotClosed is returned by [Bot.Start] in polling mode after [Bot.Close] was called: Close is final, so make a
+// new Bot to poll again. A Start that runs at the same time as Close may instead return what
+// [receiver.PollingClient.Start] returns. Check it with errors.Is.
+var ErrBotClosed = errors.New("galigo: Start after Close")
 
 type botConfig struct {
 	// Mode
@@ -221,16 +223,16 @@ func New(token string, opts ...Option) (*Bot, error) {
 // the receiver after this Start did and before the loop started (it then returns nil, or ctx.Err() or the
 // webhook-delete error, as receiver.PollingClient.Start says). A Start that reaches the receiver after a Stop may start
 // a loop (Close stops such a loop before it returns). Start, Stop and Close may run at the same time. In polling mode,
-// after Close began, Start returns an error and starts nothing: Close is final; make a new Bot instead. In webhook mode
-// Start does nothing and returns nil. Code that runs on the poll goroutine (for example a log handler) must not call or
-// wait for Start, Stop or Close, and code that runs inside a Start call (its log handler, the HTTP client) must not
-// call or wait for Close.
+// after Close was called, Start returns [ErrBotClosed] and starts nothing: Close is final; make a new Bot instead (a
+// Start that runs at the same time as Close may return the receiver's result). In webhook mode Start does nothing and
+// returns nil. Code that runs on the poll goroutine (for example a log handler) must not call or wait for Start, Stop
+// or Close, and code that runs inside a Start call (its log handler, the HTTP client) must not call or wait for Close.
 func (b *Bot) Start(ctx context.Context) error {
 	if b.receiver != nil {
 		b.startMu.Lock()
 		if b.closed {
 			b.startMu.Unlock()
-			return errBotClosed
+			return ErrBotClosed
 		}
 		b.starts.Add(1)
 		b.startMu.Unlock()
@@ -264,7 +266,8 @@ func (b *Bot) Format(f fmt.State, verb rune) {
 // Close releases all resources.
 // Close is idempotent; subsequent calls are no-ops.
 //
-// In polling mode, Close rejects new Start calls (they return an error),
+// In polling mode, Close rejects new Start calls (they return [ErrBotClosed]; see [Bot.Start] for a Start that runs
+// at the same time as Close),
 // stops the poll loop, waits for every Start call already in progress,
 // stops the loop again (one of those calls may have started it), and then
 // closes the updates channel. It is safe to range over Updates() until it

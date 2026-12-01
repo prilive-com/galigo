@@ -76,8 +76,9 @@ its context ends that wait), so to restart, call `Start` again. They are ordered
 (it returns nil, or its context error or the webhook-delete error). A `Start` that reaches the receiver after a
 `Stop()` may start the poller; `Close()` stops such a poller before it returns. `Stop()` does not wait for a `Start`
 call itself: before you switch to a webhook (`SetWebhook`), stop making new `Start` calls, wait until every `Start` call
-has returned, then call `Stop()` again. In polling mode `Close()` is final: it makes later `Start` calls return an
-error, waits for every `Start` call already in progress, and then stops the poller; make a new bot to poll again.
+has returned, then call `Stop()` again. In polling mode `Close()` is final: it makes later `Start` calls return
+`galigo.ErrBotClosed` (a `Start` that runs at the same time as `Close` may return the receiver's result), waits for
+every `Start` call already in progress, and then stops the poller; make a new bot to poll again.
 Never call `Start`, `Stop()` or `Close()` from the poller's own goroutine (for example from a log handler), and do not
 wait there for code that calls them: they wait for that goroutine and never return. Code that runs inside a `Start`
 call (its log handler, the HTTP client) must not call or wait for `Close()`. In polling mode `Close()` stops the

@@ -4,7 +4,7 @@ galigo provides typed sentinel errors that you can check with `errors.Is()`. Thi
 
 ## Sentinel Errors
 
-All errors are defined in the `tg` package and re-exported in `sender` for convenience.
+The Telegram API and client errors below are defined in the `tg` package; `sender` keeps deprecated aliases of most of them. The `receiver` package has its own errors (for example `receiver.ErrAlreadyRunning`), and the root package has `galigo.ErrBotClosed` (Bot Errors below).
 
 <!-- go-check: func(err error) -->
 ```go
@@ -66,6 +66,12 @@ if errors.Is(err, tg.ErrBotBlocked) {
 |-------|---------|-------------------|
 | `ErrInvalidToken` | Token format is invalid | Fix token configuration |
 | `ErrPathTraversal` | File path contains path traversal | Security issue — reject request |
+
+### Bot Errors
+
+| Error | Meaning | Recommended Action |
+|-------|---------|-------------------|
+| `galigo.ErrBotClosed` | The bot refused a polling `Bot.Start` because `Close` was called (a `Start` at the same time as `Close` may return the receiver's result) | Make a new `Bot` to poll again (`Close` is final) |
 
 ## Error Handling Patterns
 

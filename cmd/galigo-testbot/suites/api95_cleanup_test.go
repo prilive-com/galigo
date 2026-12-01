@@ -112,7 +112,7 @@ func TestB30_T4_ClearFails(t *testing.T) {
 	res, _ := run45(t, f, 0)
 	assert.False(t, res.Success)
 	assert.True(t, res.Skipped)
-	assert.Contains(t, res.Error, fmt.Sprintf("member tag %d/%d: clear-x", testutil.TestChatID, admin95))
+	assert.Contains(t, res.Error, "member tag private/user: clear-x") // B-124: the label names no user id (O-T1-11)
 }
 
 // S45 stops at step 3 (its own clear fails once): the runner clears the tag.

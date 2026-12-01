@@ -53,10 +53,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	logger.Info("galigo-testbot starting",
-		"mode", cfg.Mode,
-		"chat_id", cfg.ChatID,
-		"admins", cfg.Admins)
+	logStart(logger, cfg)
 
 	// Create sender client
 	senderClient, err := sender.New(
@@ -509,6 +506,13 @@ func runInteractive(cfg *config.Config, senderClient *sender.Client, logger *slo
 	logger.Info("listening for commands",
 		"commands", "/run, /status, /cleanup, /help")
 
+	serveUpdates(ctx, cfg, senderClient, adapter, cleaner, logger, updates)
+}
+
+// serveUpdates processes updates until the channel closes.
+func serveUpdates(ctx context.Context, cfg *config.Config, senderClient *sender.Client,
+	adapter *engine.SenderAdapter, cleaner *cleanup.Cleaner, logger *slog.Logger,
+	updates <-chan tg.Update) {
 	// Process updates
 	for update := range updates {
 		if update.Message == nil || update.Message.Text == "" {
@@ -541,6 +545,14 @@ func runInteractive(cfg *config.Config, senderClient *sender.Client, logger *slo
 
 		handleCommand(ctx, cfg, senderClient, adapter, cleaner, logger, msg.Chat.ID, command, args, updates)
 	}
+}
+
+// logStart writes the start line.
+func logStart(logger *slog.Logger, cfg *config.Config) {
+	logger.Info("galigo-testbot starting",
+		"mode", cfg.Mode,
+		"chat_id", cfg.ChatID,
+		"admins", cfg.Admins)
 }
 
 func handleCommand(ctx context.Context, cfg *config.Config, senderClient *sender.Client,

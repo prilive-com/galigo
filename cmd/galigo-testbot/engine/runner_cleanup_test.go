@@ -388,7 +388,7 @@ func TestB30_R15b_PermanentDroppedSetAndTag(t *testing.T) {
 	require.Len(t, failed, 3)
 	assert.Contains(t, failed[0], "message -1001/1: ")
 	assert.Contains(t, failed[1], "sticker set a: ")
-	assert.Contains(t, failed[2], "member tag -1001/555: ")
+	assert.Contains(t, failed[2], "member tag -1001/user: ") // B-124: the label names no user id
 	assert.Equal(t, strings.Join(failed, "\n"), lastStep(a).Error, "the errors.Join text, one item per line")
 	assert.Empty(t, rt.CreatedMessages)
 	assert.Empty(t, rt.CreatedStickerSets)
@@ -808,8 +808,8 @@ func TestB30_C10_TagClearFailureKept(t *testing.T) {
 	}
 	_, err := (&CleanupStep{}).Execute(context.Background(), rt)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "member tag -1001/555: tag-x")
-	assert.Contains(t, err.Error(), "member tag -1001/777: tag-z")
+	// B-124: the labels name no user id, so the whole text checks both failures and their order (A-T1-09).
+	assert.Equal(t, "cleanup: member tag -1001/user: tag-x\nmember tag -1001/user: tag-z", err.Error())
 	_, err = (&CleanupStep{}).Execute(context.Background(), rt)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"tag:-1001/555/t", "tag:-1001/666/t", "tag:-1001/777/t",

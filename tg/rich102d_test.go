@@ -100,7 +100,7 @@ func TestAPI102D_Marker(t *testing.T) {
 		assert.False(t, reflect.TypeOf(v).Implements(it), reflect.TypeOf(v).Name())
 	}
 
-	// Census: in the package source, exactly the 16 types declare the marker, and exactly the five containers
+	// Census: in the package source, exactly the 16 types declare the marker, and exactly the six containers
 	// declare the children method of the depth walk. A marker on any other type (a read-side block) fails here.
 	receivers := map[string][]string{}
 	files, err := filepath.Glob("*.go")

@@ -16,8 +16,9 @@ import (
 // VerifyRichAPI103Step checks the 10.3 kinds in the rich message of rt.LastMessage, as S74 sends them: block 0 a row
 // of four buttons aligned "center" (a callback button with style "primary", a URL button, a copy_text button that
 // copies "galigo", a disabled button), block 1 a paragraph with a button node that has callback data, block 2 a
-// compact table and block 3 an expandable quotation with the text "galigo 10.3 expandable". It checks what galigo
-// decodes, not the URL (the server normalises it). It makes no API call.
+// compact table and block 3 an expandable quotation whose first block is a paragraph with the text "galigo 10.3
+// expandable" (Bot API 10.5 shape; the text as a string or as exactly one plain part). It checks what galigo decodes,
+// not the URL (the server normalises it). It makes no API call.
 type VerifyRichAPI103Step struct{}
 
 func (s *VerifyRichAPI103Step) Name() string { return "verify rich message (10.3)" }
@@ -69,8 +70,16 @@ func (s *VerifyRichAPI103Step) Execute(_ context.Context, rt *Runtime) (*StepRes
 	if !ok {
 		return res, fmt.Errorf("verify rich message: block 3 is %T, want tg.RichBlockExpandableBlockQuotation", blocks[3])
 	}
-	if q.Text.Plain != "galigo 10.3 expandable" {
-		return res, fmt.Errorf("verify rich message: quotation text %q, want \"galigo 10.3 expandable\"", q.Text.Plain)
+	if len(q.Blocks) == 0 {
+		return res, errors.New("verify rich message: the quotation has no blocks")
+	}
+	qp, ok := q.Blocks[0].(tg.RichBlockParagraph)
+	if !ok {
+		return res, fmt.Errorf("verify rich message: quotation block 0 is %T, want tg.RichBlockParagraph", q.Blocks[0])
+	}
+	const want = "galigo 10.3 expandable"
+	if qp.Text.Plain != want && (len(qp.Text.Parts) != 1 || qp.Text.Parts[0].Plain != want) {
+		return res, errors.New(`verify rich message: the quotation paragraph text is not "galigo 10.3 expandable"`)
 	}
 	res.Evidence = map[string]any{"message_id": rt.LastMessage.MessageID,
 		"checked": []string{"buttons", "text_button", "is_compact", "expandable_blockquote"}}

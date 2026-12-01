@@ -666,7 +666,7 @@ func TestAPI101C_NestedHolders(t *testing.T) {
 	var item tg.RichBlockListItem
 	require.NoError(t, json.Unmarshal([]byte(`{"label":"-","blocks":`+blocks+`}`), &item))
 	assert.Equal(t, want, item.Blocks, "RichBlockListItem")
-	for _, ty := range []string{"blockquote", "collage", "slideshow", "details"} {
+	for _, ty := range []string{"blockquote", "expandable_blockquote", "collage", "slideshow", "details"} {
 		var bs tg.RichBlocks
 		require.NoError(t, json.Unmarshal([]byte(`[{"type":"`+ty+`","blocks":`+blocks+`}]`), &bs))
 		require.Len(t, bs, 1)
@@ -1156,7 +1156,7 @@ var rich101cShapes = []rich101cShape{
 	{"RichMessageButton", "CopyText", "*CopyTextButton", `copy_text,omitempty`},
 	{"RichMessageButton", "Disabled", "*DisabledButton", `disabled,omitempty`},
 	{"RichBlockExpandableBlockQuotation", "Type", "string", `type`},
-	{"RichBlockExpandableBlockQuotation", "Text", "RichText", `text`},
+	{"RichBlockExpandableBlockQuotation", "Blocks", "RichBlocks", `blocks`},
 	{"RichBlockExpandableBlockQuotation", "Credit", "*RichText", `credit,omitempty`},
 	{"RichBlockButtons", "Type", "string", `type`},
 	{"RichBlockButtons", "Buttons", "[]RichMessageButton", `buttons`},

@@ -574,11 +574,13 @@ type RichBlockBlockQuotation struct {
 	Credit *RichText  `json:"credit,omitempty"`
 }
 
-// RichBlockExpandableBlockQuotation is a block quotation that is shown collapsed and can be expanded (Bot API 10.3).
+// RichBlockExpandableBlockQuotation is a block quotation that is shown collapsed and can be expanded, corresponding to
+// the HTML tag <blockquote> with the custom attribute "expandable" (Bot API 10.3; Blocks since Bot API 10.5, which
+// replaced the field text). A reply in the older form decodes with nil Blocks: its text is not kept.
 type RichBlockExpandableBlockQuotation struct {
-	Type   string    `json:"type"`
-	Text   RichText  `json:"text"`
-	Credit *RichText `json:"credit,omitempty"`
+	Type   string     `json:"type"`
+	Blocks RichBlocks `json:"blocks"`
+	Credit *RichText  `json:"credit,omitempty"`
 }
 
 // RichBlockPullQuotation is a quotation with centered text, loosely corresponding to the HTML tag <aside> (Bot API 10.1).

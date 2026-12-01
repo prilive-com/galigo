@@ -98,7 +98,7 @@ func main() {
 | Component | Version | Notes |
 |-----------|---------|-------|
 | **Go** | 1.27+ | Uses generics, iter.Seq, log/slog |
-| **Telegram Bot API** | 8.0–10.4 | Stars, Gifts, Business, Checklists, Member Tags, Message Streaming, Managed Bots, Live Photos, Poll Media, Rich Messages, Ephemeral Messages, Communities, Widgets, TON Wallet, Share Themes |
+| **Telegram Bot API** | 8.0–10.4 | Stars, Gifts, Business, Checklists, Member Tags, Message Streaming, Managed Bots, Live Photos, Poll Media, Rich Messages (expandable quotations: the 10.5 shape), Ephemeral Messages, Communities, Widgets, TON Wallet, Share Themes |
 | **Platforms** | Linux, macOS, Windows | Pure Go, no CGO |
 
 ### Supported API Methods
@@ -116,6 +116,7 @@ galigo implements **150+ methods** covering:
 - Rich message blocks and media, ephemeral messages and communities (Bot API 10.2)
 - Rich message buttons, tables and quotations, disabled buttons and ephemeral message edits (Bot API 10.3)
 - Widgets, rich quotes, TON transfers and wallet cards, share themes and unique gifts (Bot API 10.4)
+- Expandable block quotations that hold blocks (Bot API 10.5; the rest of 10.5 is not supported yet)
 - Forum topics and permissions
 - Stickers and custom emoji
 - Payments, Stars, and Gifts

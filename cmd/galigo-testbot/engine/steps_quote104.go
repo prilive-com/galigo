@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -16,7 +15,8 @@ import (
 // quotes the same source. A returned message is tracked before any check.
 //
 // Without WantError the reply must point to the source and its Quote must hold the same RichTexts as Go values (so a
-// kind that decodes as RichTextUnknown fails), the sent position and IsManual true. With WantError the call must return
+// kind that decodes as RichTextUnknown fails), the sent position and IsManual true. The evidence and the errors hold
+// counts, never the server's quote (B-124). With WantError the call must return
 // no message and a 400 *tg.APIError whose description contains WantError.
 type ReplyRichQuoteStep struct {
 	Label     string
@@ -66,10 +66,17 @@ func (s *ReplyRichQuoteStep) Execute(ctx context.Context, rt *Runtime) (*StepRes
 	if q == nil {
 		return res, errors.New("sendMessage: the reply has no quote")
 	}
-	quote, _ := json.Marshal(q) // for reading only; the checks compare Go values
-	res.Evidence = map[string]any{"label": s.Label, "quote": string(quote), "position": q.Position, "is_manual": q.IsManual}
+	// The evidence and the error hold counts and an index, never the server's quote: it can hold a user (B-124).
+	res.Evidence = map[string]any{"label": s.Label, "quote_text_count": len(q.RichTexts), "position": q.Position, "is_manual": q.IsManual}
 	if !reflect.DeepEqual(q.RichTexts, s.Texts) {
-		return res, fmt.Errorf("sendMessage: quote rich_texts %s, want the sent value", quote)
+		i := min(len(q.RichTexts), len(s.Texts)) // the first index where the texts differ, else the shorter length
+		for j := range i {
+			if !reflect.DeepEqual(q.RichTexts[j], s.Texts[j]) {
+				i = j
+				break
+			}
+		}
+		return res, fmt.Errorf("sendMessage: quote rich_texts differ from the sent value at index %d (%d texts, want %d)", i, len(q.RichTexts), len(s.Texts))
 	}
 	if q.Position != s.Position {
 		return res, fmt.Errorf("sendMessage: quote position %d, want %d", q.Position, s.Position)

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -67,7 +68,7 @@ func Load() (*Config, error) {
 	}
 	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
 	if err != nil {
-		return nil, fmt.Errorf("invalid TESTBOT_CHAT_ID: %w", err)
+		return nil, errors.New("invalid TESTBOT_CHAT_ID: not a base-10 int64") // the input may be an id: not echoed (B-124)
 	}
 	cfg.ChatID = chatID
 

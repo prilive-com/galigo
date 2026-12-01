@@ -432,7 +432,8 @@ func runInteractiveSuite(cfg *config.Config, senderClient *sender.Client, logger
 			if update.CallbackQuery != nil {
 				select {
 				case callbackChan <- update.CallbackQuery:
-					logger.Debug("forwarded callback query", "id", update.CallbackQuery.ID, "data", update.CallbackQuery.Data)
+					// No query id: it packs part of the user id (B-124).
+					logger.Debug("forwarded callback query", "data", update.CallbackQuery.Data)
 				default:
 					logger.Warn("callback channel full, dropping query")
 				}
@@ -525,14 +526,16 @@ func serveUpdates(ctx context.Context, cfg *config.Config, senderClient *sender.
 			userID = msg.From.ID
 		}
 
-		// Check admin
-		if !cfg.IsAdmin(userID) {
-			logger.Warn("unauthorized user", "user_id", userID)
+		// Only a command attempt is checked and logged: a non-admin's ordinary message is ignored without a log line,
+		// so the log names no user who only talks in the chat (B-125).
+		text := msg.Text
+		if !strings.HasPrefix(text, "/") {
 			continue
 		}
 
-		text := msg.Text
-		if !strings.HasPrefix(text, "/") {
+		// Check admin
+		if !cfg.IsAdmin(userID) {
+			logger.Warn("unauthorized user", "user_id", userID)
 			continue
 		}
 
@@ -547,12 +550,12 @@ func serveUpdates(ctx context.Context, cfg *config.Config, senderClient *sender.
 	}
 }
 
-// logStart writes the start line.
+// logStart writes the start line. It names no chat or admin id: a private chat id is a user id (B-124).
 func logStart(logger *slog.Logger, cfg *config.Config) {
 	logger.Info("galigo-testbot starting",
 		"mode", cfg.Mode,
-		"chat_id", cfg.ChatID,
-		"admins", cfg.Admins)
+		"chat_id", engine.ChatRef(cfg.ChatID),
+		"admin_count", len(cfg.Admins))
 }
 
 func handleCommand(ctx context.Context, cfg *config.Config, senderClient *sender.Client,

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/prilive-com/galigo/sender"
@@ -270,7 +269,7 @@ func (s *ForwardMessageStep) Execute(ctx context.Context, rt *Runtime) (*StepRes
 		Evidence: map[string]any{
 			"original_message_id":  rt.LastMessage.MessageID,
 			"forwarded_message_id": msg.MessageID,
-			"to_chat_id":           toChatID,
+			"to_chat_id":           ChatRef(toChatID),
 		},
 	}, nil
 }
@@ -306,7 +305,7 @@ func (s *CopyMessageStep) Execute(ctx context.Context, rt *Runtime) (*StepResult
 		Evidence: map[string]any{
 			"original_message_id": rt.LastMessage.MessageID,
 			"copied_message_id":   msgID.MessageID,
-			"to_chat_id":          toChatID,
+			"to_chat_id":          ChatRef(toChatID),
 		},
 	}, nil
 }
@@ -408,7 +407,7 @@ func deleteTracked(ctx context.Context, rt *Runtime, dropPermanent bool) (map[st
 	msgs := 0
 	keptMsgs := rt.CreatedMessages[:0:0]
 	for _, cm := range rt.CreatedMessages {
-		done, keep := try(fmt.Sprintf("message %d/%d", cm.ChatID, cm.MessageID), func(c context.Context) error {
+		done, keep := try(fmt.Sprintf("message %v/%d", ChatRef(cm.ChatID), cm.MessageID), func(c context.Context) error {
 			return rt.Sender.DeleteMessage(c, cm.ChatID, cm.MessageID)
 		})
 		if done {
@@ -439,7 +438,8 @@ func deleteTracked(ctx context.Context, rt *Runtime, dropPermanent bool) (map[st
 	tags := 0
 	keptTags := rt.taggedMembers[:0:0]
 	for _, tm := range rt.taggedMembers {
-		done, keep := try(fmt.Sprintf("member tag %d/%d", tm.chatID, tm.userID), func(c context.Context) error {
+		// The label names the chat, never the member (a user id); a private chat prints "private" (B-124).
+		done, keep := try(fmt.Sprintf("member tag %v/user", ChatRef(tm.chatID)), func(c context.Context) error {
 			return rt.Sender.SetChatMemberTag(c, tm.chatID, tm.userID, "")
 		})
 		if done {
@@ -455,11 +455,7 @@ func deleteTracked(ctx context.Context, rt *Runtime, dropPermanent bool) (map[st
 	for _, em := range rt.ephemeralMessages {
 		// The label names the chat and the message, never the receiver (a user id). A positive chat id is a user's
 		// private chat, so it is a user id too, and the label prints "private" (Bot API dialog ids, B-65 65a).
-		chat := strconv.FormatInt(em.chatID, 10)
-		if em.chatID > 0 {
-			chat = "private"
-		}
-		done, keep := try(fmt.Sprintf("ephemeral message %s/%d", chat, em.messageID), func(c context.Context) error {
+		done, keep := try(fmt.Sprintf("ephemeral message %v/%d", ChatRef(em.chatID), em.messageID), func(c context.Context) error {
 			return rt.Sender.DeleteEphemeralMessage(c, sender.DeleteEphemeralMessageRequest{
 				ChatID: em.chatID, ReceiverUserID: em.receiverUserID, EphemeralMessageID: em.messageID,
 			})
@@ -1145,10 +1141,10 @@ func (s *WaitForCallbackStep) Execute(ctx context.Context, rt *Runtime) (*StepRe
 		rt.CapturedFileIDs["callback_query_id"] = cb.ID
 		return &StepResult{
 			Method: "waitForCallback",
+			// No callback query id and no user id (B-124): the id packs part of the user id; the request keeps it.
 			Evidence: map[string]any{
-				"callback_query_id": cb.ID,
-				"callback_data":     cb.Data,
-				"from_user_id":      cb.From.ID,
+				"callback_data":    cb.Data,
+				"from_first_admin": cb.From != nil && cb.From.ID == rt.AdminUserID,
 			},
 		}, nil
 	case <-time.After(timeout):
@@ -1180,9 +1176,8 @@ func (s *AnswerCallbackQueryStep) Execute(ctx context.Context, rt *Runtime) (*St
 	return &StepResult{
 		Method: "answerCallbackQuery",
 		Evidence: map[string]any{
-			"callback_query_id": cbID,
-			"text":              s.Text,
-			"show_alert":        s.ShowAlert,
+			"text":       s.Text,
+			"show_alert": s.ShowAlert,
 		},
 	}, nil
 }

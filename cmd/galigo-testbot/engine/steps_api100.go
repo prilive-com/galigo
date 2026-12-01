@@ -152,7 +152,7 @@ func (s *EmptyDraft100Step) Execute(ctx context.Context, rt *Runtime) (*StepResu
 	if err := rt.Sender.SendMessageDraft(ctx, rt.AdminUserID, 100, ""); err != nil {
 		return res, err
 	}
-	res.Evidence = map[string]any{"chat_id": rt.AdminUserID, "draft_id": 100}
+	res.Evidence = map[string]any{"chat_id": ChatRef(rt.AdminUserID), "draft_id": 100}
 	return res, nil
 }
 

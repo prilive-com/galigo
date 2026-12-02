@@ -29,7 +29,7 @@ const (
 	b158iDrop = `{"update_id":5,"message":{"message_id":1,"date":1,"chat":{"id":1,"type":"private"},"text":7}}`
 )
 
-var b158iPanic = errors.New("b158 drop callback panic")
+var errB158iPanic = errors.New("b158 drop callback panic")
 
 type b158iAnswer struct {
 	code int
@@ -80,7 +80,7 @@ func b158iHandlerCfg(dropped func(int, string), edit func(*Config)) (*WebhookHan
 	return NewWebhookHandler(slog.New(slog.DiscardHandler), updates, cfg), updates
 }
 
-func b158iPanicking(int, string) { panic(b158iPanic) }
+func b158iPanicking(int, string) { panic(errB158iPanic) }
 
 func b158iServe(h *WebhookHandler, body io.Reader) b158iAnswer {
 	req := httptest.NewRequest(http.MethodPost, "/", body)
@@ -114,7 +114,7 @@ func b158iDelivered(t *testing.T, updates chan tg.Update) {
 func b158iTripHalfOpen(t *testing.T, h *WebhookHandler) {
 	t.Helper()
 	for i := range 6 {
-		require.Equal(t, b158iPanic, b158iServePanic(h), "panic %d", i+1)
+		require.Equal(t, errB158iPanic, b158iServePanic(h), "panic %d", i+1)
 	}
 	require.Equal(t, gobreaker.StateOpen, h.breaker.State())
 	time.Sleep(60 * time.Second) // the default BreakerTimeout is 60 s; gobreaker's expiry check is strict
@@ -129,11 +129,11 @@ func TestB158_R5_StreakNotReset(t *testing.T) {
 		t.Run(k.name, func(t *testing.T) {
 			h, updates := b158iHandler(b158iPanicking)
 			for i := range 5 {
-				require.Equal(t, b158iPanic, b158iServePanic(h), "panic %d", i+1)
+				require.Equal(t, errB158iPanic, b158iServePanic(h), "panic %d", i+1)
 			}
 			require.Equal(t, k.want, b158iServe(h, k.body()))
 			require.Equal(t, gobreaker.StateClosed, h.breaker.State(), "after the refusal")
-			require.Equal(t, b158iPanic, b158iServePanic(h), "the 6th failure")
+			require.Equal(t, errB158iPanic, b158iServePanic(h), "the 6th failure")
 			require.Equal(t, b158iOpen, b158iText(h, b158iGood))
 			assert.Empty(t, updates)
 		})
@@ -147,7 +147,7 @@ func TestB158_R9_HalfOpenRequestErrorThenPanic(t *testing.T) {
 		b158iTripHalfOpen(t, h)
 		require.Equal(t, b158iBad, b158iText(h, "not json"))
 		require.Equal(t, gobreaker.StateHalfOpen, h.breaker.State(), "after the 400")
-		require.Equal(t, b158iPanic, b158iServePanic(h))
+		require.Equal(t, errB158iPanic, b158iServePanic(h))
 		require.Equal(t, gobreaker.StateOpen, h.breaker.State(), "after the panic")
 		require.Equal(t, b158iOpen, b158iText(h, b158iGood))
 		assert.Empty(t, updates)
@@ -184,7 +184,7 @@ func TestB158_R11_Classifier(t *testing.T) {
 		{"plain", errors.New("x"), false},
 		{"plain_invalid_json_text", errors.New("invalid JSON"), false},
 		{"open_state", gobreaker.ErrOpenState, false},
-		{"panic_formatted", fmt.Errorf("%v", &WebhookError{Code: 400, Message: "invalid JSON"}), false},
+		{"panic_formatted", fmt.Errorf("%v", &WebhookError{Code: 400, Message: "invalid JSON"}), false}, //nolint:errorlint // gobreaker formats a recovered panic with %v
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -219,7 +219,7 @@ func TestB158_R13_AdmitBeforeRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h, updates := b158iHandler(b158iPanicking)
 		for i := range 6 {
-			require.Equal(t, b158iPanic, b158iServePanic(h), "panic %d", i+1)
+			require.Equal(t, errB158iPanic, b158iServePanic(h), "panic %d", i+1)
 		}
 		spy := &b158iSpy{}
 		require.Equal(t, b158iOpen, b158iServe(h, spy), "(a) open")
@@ -263,7 +263,7 @@ func TestB158_R14_DropIsSuccess(t *testing.T) {
 		var drops []string
 		h, updates := b158iHandler(func(_ int, reason string) {
 			if panicking.Load() {
-				panic(b158iPanic)
+				panic(errB158iPanic)
 			}
 			drops = append(drops, reason)
 		})
@@ -297,7 +297,7 @@ func TestB158_R16_SettingsKept(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h, updates := b158iHandlerCfg(b158iPanicking, edit)
 			for i := range 5 {
-				require.Equal(t, b158iPanic, b158iServePanic(h), "panic %d", i+1)
+				require.Equal(t, errB158iPanic, b158iServePanic(h), "panic %d", i+1)
 			}
 			time.Sleep(10 * time.Second)
 			require.Equal(t, gobreaker.StateClosed, h.breaker.State()) // State refreshes the counts
@@ -305,7 +305,7 @@ func TestB158_R16_SettingsKept(t *testing.T) {
 			time.Sleep(time.Nanosecond) // the closed-state interval clears the counts
 			require.Equal(t, gobreaker.StateClosed, h.breaker.State())
 			require.Equal(t, uint32(0), h.breaker.Counts().ConsecutiveFailures, "at 10 s + 1 ns")
-			require.Equal(t, b158iPanic, b158iServePanic(h), "panic 6, after the interval")
+			require.Equal(t, errB158iPanic, b158iServePanic(h), "panic 6, after the interval")
 			require.Equal(t, b158iOK, b158iText(h, b158iGood))
 			b158iDelivered(t, updates)
 		})
@@ -314,7 +314,7 @@ func TestB158_R16_SettingsKept(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h, updates := b158iHandlerCfg(b158iPanicking, edit)
 			for i := range 6 {
-				require.Equal(t, b158iPanic, b158iServePanic(h), "panic %d", i+1)
+				require.Equal(t, errB158iPanic, b158iServePanic(h), "panic %d", i+1)
 			}
 			require.Equal(t, gobreaker.StateOpen, h.breaker.State())
 			time.Sleep(30 * time.Second)

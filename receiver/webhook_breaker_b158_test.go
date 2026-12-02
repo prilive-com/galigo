@@ -36,8 +36,8 @@ const (
 	b158Drop = `{"update_id":5,"message":{"message_id":1,"date":1,"chat":{"id":1,"type":"private"},"text":7}}`
 )
 
-// b158Panic is the value the panicking drop callback panics with.
-var b158Panic = errors.New("b158 drop callback panic")
+// errB158Panic is the value the panicking drop callback panics with.
+var errB158Panic = errors.New("b158 drop callback panic")
 
 // b158Log records every log record's level, message and code attribute.
 type b158Log struct {
@@ -87,9 +87,9 @@ func b158Config() receiver.Config {
 	return cfg
 }
 
-// b158Panicking sets OnUpdateDropped to panic with b158Panic.
+// b158Panicking sets OnUpdateDropped to panic with errB158Panic.
 func b158Panicking(cfg *receiver.Config) {
-	cfg.OnUpdateDropped = func(int, string) { panic(b158Panic) }
+	cfg.OnUpdateDropped = func(int, string) { panic(errB158Panic) }
 }
 
 type b158Answer struct {
@@ -182,11 +182,11 @@ func TestB158_R4a_FivePanicsDoNotTrip(t *testing.T) {
 	updates := make(chan tg.Update, 4)
 	h := receiver.NewWebhookHandler(slog.New(&b158Log{}), updates, cfg)
 	for i := range 5 {
-		require.Equal(t, b158Panic, b158ServePanic(h), "panic %d", i+1)
+		require.Equal(t, errB158Panic, b158ServePanic(h), "panic %d", i+1)
 	}
 	require.Equal(t, b158Answer{http.StatusOK, ""}, b158Text(h, b158Good))
 	b158Delivered(t, updates)
-	require.Equal(t, b158Panic, b158ServePanic(h), "panic 6, after a good update")
+	require.Equal(t, errB158Panic, b158ServePanic(h), "panic 6, after a good update")
 	require.Equal(t, b158Answer{http.StatusOK, ""}, b158Text(h, b158Good), "the streak was reset by the good update")
 	b158Delivered(t, updates)
 }
@@ -198,7 +198,7 @@ func TestB158_R4b_SixPanicsTrip(t *testing.T) {
 	updates := make(chan tg.Update, 4)
 	h := receiver.NewWebhookHandler(slog.New(&b158Log{}), updates, cfg)
 	for i := range 6 {
-		require.Equal(t, b158Panic, b158ServePanic(h), "panic %d", i+1)
+		require.Equal(t, errB158Panic, b158ServePanic(h), "panic %d", i+1)
 	}
 	require.Equal(t, b158Open, b158Text(h, b158Good))
 	b158Empty(t, updates)
@@ -242,7 +242,7 @@ func TestB158_R7_CallerRules(t *testing.T) {
 	require.Equal(t, b158Answer{http.StatusOK, ""}, b158Text(h, b158Good))
 	b158Delivered(t, updates)
 	require.Equal(t, uint32(1), cb.Counts().TotalSuccesses, "the good update is a success for the caller's breaker")
-	require.Equal(t, b158Panic, b158ServePanic(h))
+	require.Equal(t, errB158Panic, b158ServePanic(h))
 	require.Equal(t, b158Open, b158Text(h, b158Good), "the caller's one-failure rule")
 	b158Empty(t, updates)
 }

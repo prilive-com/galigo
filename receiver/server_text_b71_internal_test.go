@@ -34,8 +34,9 @@ const (
 	b71DescPiece = `{"ok":false,"error_code":400,"description":"Bad Request: echo key FakeB71Token"}`
 	b71Decode    = `{"ok":false,"error_code":123456789123456789123,"description":"x"}`
 	b71Clean     = `{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`
-	// b71Nested puts the whole token in a nested chat member status, which tg.UnmarshalChatMember quotes.
-	b71Nested = `{"ok":true,"result":[{"update_id":1,"my_chat_member":{"chat":{"id":1,"type":"private"},"from":{"id":1,"is_bot":false,"first_name":"a"},"date":1,"old_chat_member":{"status":"/bot` + b71Token + `/getUpdates"},"new_chat_member":{"status":"member"}}}]}`
+	// b71Nested puts the whole token in a nested chat member status with a bad user, which tg.UnmarshalChatMember
+	// quotes in its member decode error (B-159).
+	b71Nested = `{"ok":true,"result":[{"update_id":1,"my_chat_member":{"chat":{"id":1,"type":"private"},"from":{"id":1,"is_bot":false,"first_name":"a"},"date":1,"old_chat_member":{"status":"/bot` + b71Token + `/getUpdates","user":7},"new_chat_member":{"status":"member"}}}]}`
 	// b71NestedNum: the same with a valid status and an out-of-range user id: the number decode error inside
 	// tg.UnmarshalChatMember.
 	b71NestedNum = `{"ok":true,"result":[{"update_id":1,"my_chat_member":{"chat":{"id":1,"type":"private"},"from":{"id":1,"is_bot":false,"first_name":"a"},"date":1,"old_chat_member":{"status":"member","user":{"id":123456789123456789123,"is_bot":false,"first_name":"a"}},"new_chat_member":{"status":"member"}}}]}`
@@ -105,6 +106,7 @@ func TestFetchUpdatesServerTextScrubbed(t *testing.T) {
 		desc    string   // the exact APIError.Description
 		cause   string   // the exact text of APIError.Err; "" means none
 		typed   bool     // a number decode: errors.As still finds the original *json.UnmarshalTypeError
+		mark    string   // B-159: the original holds this token text, and errors.As finds a *json.UnmarshalTypeError
 		alt     string   // the other Go version's whole text (go.mod minimum and toolchain); the cause follows it
 		chain   []string // the types from APIError.Err down, every link
 	}{
@@ -118,8 +120,9 @@ func TestFetchUpdatesServerTextScrubbed(t *testing.T) {
 			want: "telegram API error 0: failed to parse response: json: cannot unmarshal number [REDACTED]123 into Go struct field getUpdatesResponse.error_code of type int",
 			desc: "failed to parse response", cause: "json: cannot unmarshal number [REDACTED]123 into Go struct field getUpdatesResponse.error_code of type int", typed: true, chain: []string{"*scrub.scrubbedError", "*json.UnmarshalTypeError"}},
 		{name: "decode whole (nested chat member)", token: b71Token, rt: &b71RT{status: 200, body: b71ThenNoID(b71Nested)},
-			want: "telegram API error 0: failed to parse response: old_chat_member: unknown chat member status: \"/bot[REDACTED]/getUpdates\"",
-			desc: "failed to parse response", cause: "old_chat_member: unknown chat member status: \"/bot[REDACTED]/getUpdates\"", chain: []string{"*scrub.scrubbedError", "*fmt.wrapError", "*errors.errorString"}},
+			want: "telegram API error 0: failed to parse response: old_chat_member: failed to unmarshal chat member (\"/bot[REDACTED]/getUpdates\"): json: cannot unmarshal number into Go struct field ChatMemberUnknown.user of type tg.User",
+			desc: "failed to parse response", cause: "old_chat_member: failed to unmarshal chat member (\"/bot[REDACTED]/getUpdates\"): json: cannot unmarshal number into Go struct field ChatMemberUnknown.user of type tg.User", mark: b71Token,
+			chain: []string{"*scrub.scrubbedError", "*fmt.wrapError", "*fmt.wrapError", "*json.UnmarshalTypeError"}},
 		{name: "decode piece (nested chat member, valid status)", token: b71Token, rt: &b71RT{status: 200, body: b71ThenNoID(b71NestedNum)},
 			want:  "telegram API error 0: failed to parse response: old_chat_member: failed to unmarshal chat member (member): json: cannot unmarshal number [REDACTED]123 into Go struct field ChatMemberMember.user.id of type int64",
 			alt:   "telegram API error 0: failed to parse response: old_chat_member: failed to unmarshal chat member (member): json: cannot unmarshal number [REDACTED]123 into Go struct field User.chatMemberBase.user.id of type int64",
@@ -195,11 +198,13 @@ func TestFetchUpdatesServerTextScrubbed(t *testing.T) {
 					assert.True(t, orig == r.readErr, "want the read error, got %T", orig) //nolint:errorlint // identity is the point: the read error itself, no wrapper
 				case r.typed:
 					assert.True(t, orig != nil && strings.Contains(orig.Error(), "123456789123456789123"), "want the original, got %T", orig)
+				case r.mark != "":
+					assert.True(t, orig != nil && strings.Contains(orig.Error(), r.mark), "want the original, got %T", orig)
 				default:
 					assert.True(t, orig != nil && strings.Contains(orig.Error(), "FakeB71Token"), "want the original, got %T", orig)
 				}
 			}
-			if r.typed {
+			if r.typed || r.mark != "" {
 				var te *json.UnmarshalTypeError
 				assert.ErrorAs(t, err, &te)
 			}

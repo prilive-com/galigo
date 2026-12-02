@@ -103,12 +103,16 @@ func (s *GetChatMemberStep) Execute(ctx context.Context, rt *Runtime) (*StepResu
 	if err != nil {
 		return nil, err
 	}
+	status := member.Status()
+	if _, ok := member.(*tg.ChatMemberUnknown); ok {
+		status = "unknown" // B-159: a status text the server sent is not written to the evidence
+	}
 
 	return &StepResult{
 		Method: "getChatMember",
 		Evidence: map[string]any{
 			"user_id": userID,
-			"status":  member.Status(),
+			"status":  status,
 		},
 	}, nil
 }

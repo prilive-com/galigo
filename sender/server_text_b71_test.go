@@ -210,7 +210,6 @@ func isTypeErr(e error) bool { _, ok := e.(*json.UnmarshalTypeError); return ok 
 // The error chains below a scrubbed decode error, by type, from the original down (the same on both Go versions).
 var (
 	chainNum       = []string{"*json.UnmarshalTypeError"}                   // a number in a struct field
-	chainStatus    = []string{"*errors.errorString"}                        // tg.UnmarshalChatMember: unknown status
 	chainMemberNum = []string{"*fmt.wrapError", "*json.UnmarshalTypeError"} // tg.UnmarshalChatMember: a member field
 )
 
@@ -241,9 +240,20 @@ var b71GoAlt = map[string]string{
 	"getChatAdministrators second member":        "galigo: getChatAdministrators: failed to unmarshal chat member (member): json: cannot unmarshal number [REDACTED]123 into Go struct field User.chatMemberBase.user.id of type int64",
 }
 
+// b159Mark is the token text the original error of an unknown-status row must hold (B-159): its decode error is a
+// type error (errors.As finds it) whose text quotes the status, not a number.
+var b159Mark = map[string]string{
+	"getChatAdministrators whole": b71Token,
+	"getChatAdministrators piece": "FakeB71Token",
+	"getChatMember whole":         b71Token,
+	"getChatMember piece":         "FakeB71Token",
+}
+
 func TestResultDecodeScrubbed(t *testing.T) {
-	const member = `{"status":"/bot` + b71Token + `/getChatMember"}`
-	const memberPiece = `{"status":"key FakeB71Token"}`
+	// an unknown status with a bad user (B-159): the member decode error quotes the status
+	const member = `{"status":"/bot` + b71Token + `/getChatMember","user":7}`
+	const memberPiece = `{"status":"key FakeB71Token","user":7}`
+	const unknownUser = "): json: cannot unmarshal number into Go struct field ChatMemberUnknown.user of type tg.User"
 	// a valid status with a bad number: the decode error comes from the member's own fields
 	const memberNum = `{"status":"member","user":{"id":` + b71Big + `,"is_bot":false,"first_name":"a"}}`
 	const goodMember = `{"status":"member","user":{"id":1,"is_bot":false,"first_name":"a"}}`
@@ -303,13 +313,13 @@ func TestResultDecodeScrubbed(t *testing.T) {
 			return err
 		}, "copyMessages", num(".0.message_id of type int"), "", true, chainNum, ""},
 		{"getChatAdministrators whole", `[` + member + `]`, func(c *sender.Client) error { _, err := c.GetChatAdministrators(ctx, chat); return err }, "getChatAdministrators",
-			"galigo: getChatAdministrators: unknown chat member status: \"/bot[REDACTED]/getChatMember\"", "unknown chat member status: \"/bot[REDACTED]/getChatMember\"", false, chainStatus, ""},
+			"galigo: getChatAdministrators: failed to unmarshal chat member (\"/bot[REDACTED]/getChatMember\"" + unknownUser, "failed to unmarshal chat member (\"/bot[REDACTED]/getChatMember\"" + unknownUser, false, chainMemberNum, ""},
 		{"getChatAdministrators piece", `[` + memberPiece + `]`, func(c *sender.Client) error { _, err := c.GetChatAdministrators(ctx, chat); return err }, "getChatAdministrators",
-			"galigo: getChatAdministrators: unknown chat member status: \"key [REDACTED]\"", "unknown chat member status: \"key [REDACTED]\"", false, chainStatus, ""},
+			"galigo: getChatAdministrators: failed to unmarshal chat member (\"key [REDACTED]\"" + unknownUser, "failed to unmarshal chat member (\"key [REDACTED]\"" + unknownUser, false, chainMemberNum, ""},
 		{"getChatAdministrators valid status, number", `[` + memberNum + `]`, func(c *sender.Client) error { _, err := c.GetChatAdministrators(ctx, chat); return err }, "getChatAdministrators",
 			"galigo: getChatAdministrators: " + numUser, numUser, true, chainMemberNum, ""},
-		{"getChatMember whole", member, getMember, "getChatMember", "unknown chat member status: \"/bot[REDACTED]/getChatMember\"", "", false, chainStatus, ""},
-		{"getChatMember piece", memberPiece, getMember, "getChatMember", "unknown chat member status: \"key [REDACTED]\"", "", false, chainStatus, ""},
+		{"getChatMember whole", member, getMember, "getChatMember", "failed to unmarshal chat member (\"/bot[REDACTED]/getChatMember\"" + unknownUser, "", false, chainMemberNum, ""},
+		{"getChatMember piece", memberPiece, getMember, "getChatMember", "failed to unmarshal chat member (\"key [REDACTED]\"" + unknownUser, "", false, chainMemberNum, ""},
 		{"getChatMember valid status, number", memberNum, getMember, "getChatMember", numUser, "", true, chainMemberNum, ""},
 		// one pass: label71Token holds "pars" and "REDACTED", so a scrub of the label or a second pass changes the text
 		{"callJSON getChat, one pass", `{"id":` + b71Big + `}`, func(c *sender.Client) error { _, err := c.GetChat(ctx, chat); return err }, "getChat",
@@ -345,6 +355,13 @@ func TestResultDecodeScrubbed(t *testing.T) {
 		// the bad member is not the first: every member's decode error is scrubbed
 		{"getChatAdministrators second member", `[` + goodMember + `,` + memberNum + `]`, func(c *sender.Client) error { _, err := c.GetChatAdministrators(ctx, chat); return err }, "getChatAdministrators",
 			"galigo: getChatAdministrators: " + numUser, numUser, true, chainMemberNum, ""},
+	}
+	names := map[string]bool{}
+	for _, r := range rows {
+		names[r.name] = true
+	}
+	for name := range b159Mark {
+		require.True(t, names[name], "b159Mark names no row: %q", name)
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -386,6 +403,11 @@ func TestResultDecodeScrubbed(t *testing.T) {
 			}
 			if r.typed {
 				raw = b71Big
+			}
+			if mark, ok := b159Mark[r.name]; ok {
+				raw = mark
+				var te *json.UnmarshalTypeError
+				assert.ErrorAs(t, err, &te)
 			}
 			assertOriginChain(t, scrubbed, raw, r.chain)
 		})

@@ -278,7 +278,7 @@ func TestAPI100_GetChatAdministrators_ParseErrors(t *testing.T) {
 		name, result, text string
 	}{
 		{"not an array", `"x"`, "galigo: getChatAdministrators: failed to parse response: " + want.Error()},
-		{"unknown status", `[{"status":"bogus"}]`, `galigo: getChatAdministrators: unknown chat member status: "bogus"`},
+		{"unknown status", `[{"status":"bogus","user":7}]`, `galigo: getChatAdministrators: failed to unmarshal chat member ("bogus"): json: cannot unmarshal number into Go struct field ChatMemberUnknown.user of type tg.User`},
 	}
 	calls := map[string]func(*sender.Client) ([]tg.ChatMember, error){
 		"GetChatAdministrators": func(c *sender.Client) ([]tg.ChatMember, error) {

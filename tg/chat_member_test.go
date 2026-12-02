@@ -39,10 +39,16 @@ func TestUnmarshalChatMember_AllStatuses(t *testing.T) {
 }
 
 func TestUnmarshalChatMember_UnknownStatus(t *testing.T) {
+	// B-159: an unknown status decodes to *ChatMemberUnknown
 	data := []byte(`{"status":"unknown","user":{"id":1,"first_name":"X","is_bot":false}}`)
-	_, err := UnmarshalChatMember(data)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown chat member status")
+	m, err := UnmarshalChatMember(data)
+	require.NoError(t, err)
+	u, ok := m.(*ChatMemberUnknown)
+	require.True(t, ok, "type %T", m)
+	require.NotNil(t, u)
+	assert.Equal(t, "unknown", u.Status())
+	require.NotNil(t, u.GetUser())
+	assert.Equal(t, int64(1), u.GetUser().ID)
 }
 
 func TestUnmarshalChatMember_InvalidJSON(t *testing.T) {

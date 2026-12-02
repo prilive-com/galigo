@@ -310,8 +310,9 @@ func TestB159_C1(t *testing.T) {
 	ib, err := UnmarshalChatMember([]byte(b159U1))
 	require.NoError(t, err)
 	require.True(t, ia != nil && ib != nil, "nil member")
+	ic := ia // a copy of the same interface value: == compares the dynamic values
 	assert.NotPanics(t, func() {
-		assert.True(t, ia == ia)
+		assert.True(t, ia == ic)
 		assert.False(t, ia == ib)
 		assert.Equal(t, 1, map[ChatMember]int{ia: 1}[ia])
 		x := ChatMemberUpdated{Date: 1, NewChatMember: ia}

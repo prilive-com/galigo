@@ -239,7 +239,11 @@ func TestB158_R13_AdmitBeforeRead(t *testing.T) {
 				<-result
 			}
 		}()
-		<-blk.started
+		select { // O-C1-06: a request A answered before its first read fails here, it does not deadlock
+		case <-blk.started:
+		case a, got = <-result:
+			require.Fail(t, "(b) the first request was answered before its body was read", "%v", a)
+		}
 		synctest.Wait()
 		spyB := &b158iSpy{}
 		require.Equal(t, b158iTooMany, b158iServe(h, spyB), "(b) a second request while the slot is taken")

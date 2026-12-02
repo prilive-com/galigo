@@ -2,7 +2,6 @@ package receiver_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -12,9 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"testing/iotest"
 
@@ -22,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/prilive-com/galigo/internal/testutil"
 	"github.com/prilive-com/galigo/receiver"
 	"github.com/prilive-com/galigo/tg"
 )
@@ -38,46 +36,6 @@ const (
 
 // errB158Panic is the value the panicking drop callback panics with.
 var errB158Panic = errors.New("b158 drop callback panic")
-
-// b158Log records every log record's level, message and code attribute.
-type b158Log struct {
-	mu   sync.Mutex
-	recs []b158Rec
-}
-
-type b158Rec struct {
-	level slog.Level
-	msg   string
-	attrs string // every attribute as key=value, in order
-}
-
-func (l *b158Log) Enabled(context.Context, slog.Level) bool { return true }
-
-func (l *b158Log) Handle(_ context.Context, r slog.Record) error {
-	rec := b158Rec{level: r.Level, msg: r.Message}
-	var attrs []string
-	r.Attrs(func(a slog.Attr) bool {
-		attrs = append(attrs, a.String())
-		return true
-	})
-	rec.attrs = strings.Join(attrs, " ")
-	l.mu.Lock()
-	l.recs = append(l.recs, rec)
-	l.mu.Unlock()
-	return nil
-}
-
-func (l *b158Log) WithAttrs([]slog.Attr) slog.Handler { return l }
-func (l *b158Log) WithGroup(string) slog.Handler      { return l }
-
-// take returns the records since the last take.
-func (l *b158Log) take() []b158Rec {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	r := l.recs
-	l.recs = nil
-	return r
-}
 
 // b158Config is the default config with a rate limit the rows cannot reach (the limiter runs before the breaker).
 func b158Config() receiver.Config {
@@ -140,6 +98,19 @@ func b158Empty(t *testing.T, updates chan tg.Update) {
 	}
 }
 
+// b158LogText prints records as text, so that slog.Value kinds (Int64 or Int) do not decide equality.
+func b158LogText(recs []testutil.LogRecord) []string {
+	out := make([]string, 0, len(recs))
+	for _, r := range recs {
+		parts := []string{r.Level.String(), r.Message}
+		for _, a := range r.Attrs {
+			parts = append(parts, a.String())
+		}
+		out = append(out, strings.Join(parts, " "))
+	}
+	return out
+}
+
 // R1-R3: 50 refusals of one kind, then a good update is delivered. Each refusal keeps its answer and its one Error log.
 func TestB158_R1R3_RefusalsDoNotTrip(t *testing.T) {
 	big := strings.Repeat("x", 100)
@@ -159,15 +130,17 @@ func TestB158_R1R3_RefusalsDoNotTrip(t *testing.T) {
 			if c.max > 0 {
 				cfg.MaxBodySize = c.max
 			}
-			lg := &b158Log{}
+			lg := testutil.NewLogRecorder()
 			updates := make(chan tg.Update, 4)
 			h := receiver.NewWebhookHandler(slog.New(lg), updates, cfg)
-			lg.take()
+			seen := len(lg.Records())
+			msg := strings.TrimSuffix(c.want.body, "\n")
+			want := []testutil.LogRecord{{Level: slog.LevelError, Message: msg, Attrs: []slog.Attr{slog.Int("code", c.want.code)}}}
 			for i := range 50 {
 				require.Equal(t, c.want, b158Serve(h, c.body()), "refusal %d", i+1)
-				msg := strings.TrimSuffix(c.want.body, "\n")
-				want := []b158Rec{{slog.LevelError, msg, "code=" + strconv.Itoa(c.want.code)}}
-				require.Equal(t, want, lg.take(), "log of refusal %d", i+1)
+				recs := lg.Records() // every record, also attributes bound with With or WithGroup
+				require.Equal(t, b158LogText(want), b158LogText(recs[seen:]), "log of refusal %d", i+1)
+				seen = len(recs)
 			}
 			require.Equal(t, b158Answer{http.StatusOK, ""}, b158Text(h, b158Good), "the good update after 50 refusals")
 			b158Delivered(t, updates)
@@ -180,7 +153,7 @@ func TestB158_R4a_FivePanicsDoNotTrip(t *testing.T) {
 	cfg := b158Config()
 	b158Panicking(&cfg)
 	updates := make(chan tg.Update, 4)
-	h := receiver.NewWebhookHandler(slog.New(&b158Log{}), updates, cfg)
+	h := receiver.NewWebhookHandler(slog.New(slog.DiscardHandler), updates, cfg)
 	for i := range 5 {
 		require.Equal(t, errB158Panic, b158ServePanic(h), "panic %d", i+1)
 	}
@@ -196,7 +169,7 @@ func TestB158_R4b_SixPanicsTrip(t *testing.T) {
 	cfg := b158Config()
 	b158Panicking(&cfg)
 	updates := make(chan tg.Update, 4)
-	h := receiver.NewWebhookHandler(slog.New(&b158Log{}), updates, cfg)
+	h := receiver.NewWebhookHandler(slog.New(slog.DiscardHandler), updates, cfg)
 	for i := range 6 {
 		require.Equal(t, errB158Panic, b158ServePanic(h), "panic %d", i+1)
 	}
@@ -208,7 +181,7 @@ func TestB158_R4b_SixPanicsTrip(t *testing.T) {
 func TestB158_R6_CallerBreakerKept(t *testing.T) {
 	updates := make(chan tg.Update, 4)
 	cb := gobreaker.NewCircuitBreaker[any](gobreaker.Settings{})
-	h := receiver.NewWebhookHandler(slog.New(&b158Log{}), updates, b158Config(), receiver.WithWebhookCircuitBreaker(cb))
+	h := receiver.NewWebhookHandler(slog.New(slog.DiscardHandler), updates, b158Config(), receiver.WithWebhookCircuitBreaker(cb))
 	for i := range 6 {
 		require.Equal(t, b158Want(http.StatusBadRequest, "invalid JSON"), b158Text(h, "not json"), "refusal %d", i+1)
 	}
@@ -231,7 +204,7 @@ func TestB158_R7_CallerRules(t *testing.T) {
 		ReadyToTrip: func(c gobreaker.Counts) bool { return c.ConsecutiveFailures >= 1 },
 	}
 	cb := gobreaker.NewCircuitBreaker[any](settings)
-	h := receiver.NewWebhookHandler(slog.New(&b158Log{}), updates, cfg, receiver.WithWebhookCircuitBreaker(cb))
+	h := receiver.NewWebhookHandler(slog.New(slog.DiscardHandler), updates, cfg, receiver.WithWebhookCircuitBreaker(cb))
 	big := strings.Repeat("x", 300)
 	for i := range 50 {
 		require.Equal(t, b158Want(http.StatusBadRequest, "invalid JSON"), b158Text(h, "not json"), "400, round %d", i+1)
@@ -300,37 +273,25 @@ func b158FuncSource(t *testing.T, path, fn string) []string {
 }
 
 // R12: the Example never runs, so its IsExcluded text must be the one R7 tests, and the Example must pass the breaker
-// built from those settings to NewWebhookHandler. b158IsExcludedText already found exactly one IsExcluded in the
-// Example, so the settings statement holding an IsExcluded key holds that one.
+// built from those settings, unchanged, to the one handler it registers.
 func TestB158_R12_ExampleTextIsTested(t *testing.T) {
 	ex := b158IsExcludedText(t, "example_test.go", "ExampleWithWebhookCircuitBreaker")
 	tested := b158IsExcludedText(t, "webhook_breaker_b158_test.go", "TestB158_R7_CallerRules")
 	assert.NotEmpty(t, ex)
 	assert.Equal(t, tested, ex)
 
-	src := b158FuncSource(t, "example_test.go", "ExampleWithWebhookCircuitBreaker")
-	has := func(pred func(string) bool) bool {
-		for _, st := range src {
-			if pred(st) {
-				return true
-			}
-		}
-		return false
+	// The whole Example, statement by statement, so no later statement can change or bypass the tested setting
+	// (O-C1-05).
+	want := []string{
+		"settings := gobreaker.Settings{\n\tName:\t\"my-webhook\",\n\tIsExcluded: " + strings.ReplaceAll(ex, "\n", "\n\t") + ",\n}",
+		"breaker := gobreaker.NewCircuitBreaker[any](settings)",
+		`secret := os.Getenv("WEBHOOK_SECRET")`,
+		"if secret == \"\" {\n\tlog.Fatal(\"WEBHOOK_SECRET is not set\")\n}",
+		"updates := make(chan tg.Update, 100)",
+		"cfg := receiver.DefaultConfig()",
+		"cfg.WebhookSecret = tg.SecretToken(secret)",
+		"handler := receiver.NewWebhookHandler(slog.Default(), updates, cfg,\n\treceiver.WithWebhookCircuitBreaker(breaker))",
+		`http.Handle("/webhook", handler)`,
 	}
-	assert.True(t, has(func(st string) bool {
-		return strings.HasPrefix(st, "settings := gobreaker.Settings{") && strings.Contains(st, "IsExcluded:")
-	}), "settings := gobreaker.Settings{... IsExcluded ...}")
-	assert.True(t, has(func(st string) bool { return st == "breaker := gobreaker.NewCircuitBreaker[any](settings)" }),
-		"breaker := gobreaker.NewCircuitBreaker[any](settings)")
-	assert.True(t, has(func(st string) bool {
-		return strings.HasPrefix(st, "handler := receiver.NewWebhookHandler(") &&
-			strings.Contains(st, "receiver.WithWebhookCircuitBreaker(breaker))")
-	}), "handler := receiver.NewWebhookHandler(..., receiver.WithWebhookCircuitBreaker(breaker))")
-	assert.True(t, has(func(st string) bool { return st == `http.Handle("/webhook", handler)` }),
-		`http.Handle("/webhook", handler)`)
-	n := 0
-	for _, st := range src {
-		n += strings.Count(st, "receiver.NewWebhookHandler(")
-	}
-	assert.Equal(t, 1, n, "NewWebhookHandler calls in the Example")
+	assert.Equal(t, want, b158FuncSource(t, "example_test.go", "ExampleWithWebhookCircuitBreaker"))
 }

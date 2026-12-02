@@ -77,10 +77,11 @@ func WithWebhookMaxBodySize(size int64) WebhookOption {
 // If cfg.WebhookSecret is not empty and is outside Telegram's rule (1-256 characters, only A-Z, a-z, 0-9, _ and -),
 // it logs one warning without the secret and still builds the handler, which compares requests with that secret.
 // The updates channel must be bidirectional (chan tg.Update) if using DeliveryPolicyDropOldest.
-// The default circuit breaker uses cfg.BreakerMaxRequests, cfg.BreakerInterval and cfg.BreakerTimeout, and opens after
-// more than 5 failures in a row within one cfg.BreakerInterval. A request refused while its body is read or decoded
-// (invalid JSON, payload too large, failed to read body) counts as neither a success nor a failure, so bad requests do
-// not lock out good updates. A panic while an update is decoded or delivered still counts as a failure.
+// The default circuit breaker uses cfg.BreakerMaxRequests, cfg.BreakerInterval and cfg.BreakerTimeout. It opens after
+// more than 5 failures in a row; with a positive cfg.BreakerInterval the counts are cleared at each interval, and in
+// half-open one counted failure opens it again. A request refused while its body is read or decoded (invalid JSON,
+// payload too large, failed to read body) counts as neither a success nor a failure, so bad requests do not lock out
+// good updates. A panic while an update is decoded or delivered still counts as a failure.
 func NewWebhookHandler(
 	logger *slog.Logger,
 	updates chan tg.Update,

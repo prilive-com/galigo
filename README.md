@@ -274,7 +274,7 @@ Prevents cascading failures when Telegram is unavailable:
 
 - Opens after 50% failure rate (minimum 3 requests in 60s window)
 - Half-open state after 30s timeout
-- Telegram API errors with any code that is not 4xx (for example 5xx), network errors, request-build errors and response envelope errors trip the breaker; an error that matches context cancel or deadline does not (your context, `RequestTimeout`, the default client's dial timeout, and its response-header timeout over HTTP/1.1 only; over HTTP/2 that timeout trips)
+- Telegram API errors with any code that is not 4xx (for example 5xx), network errors, request-build errors and response envelope errors trip the breaker (a Telegram API error in the error chain decides first); any other error that matches context cancel or deadline does not (your context, `RequestTimeout`, the default client's dial timeout, and its response-header timeout over HTTP/1.1 only; over HTTP/2 that timeout trips)
 - Telegram API errors with a 4xx code never trip — prevents self-inflicted outages
 
 ### Rate Limiting

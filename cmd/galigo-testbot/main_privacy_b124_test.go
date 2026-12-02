@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 	"time"
@@ -186,7 +187,7 @@ func TestB124_R16_WholeRun(t *testing.T) {
 	runScenarios(context.Background(), runner, []engine.Scenario{scenario}, report, logger)
 	file, err := report.Save(t.TempDir())
 	require.NoError(t, err)
-	saved, err := os.ReadFile(file)
+	saved, err := os.ReadFile(filepath.Clean(file)) // the path comes from report.Save(t.TempDir())
 	require.NoError(t, err)
 
 	var rep struct {

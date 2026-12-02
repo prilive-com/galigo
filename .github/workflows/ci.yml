@@ -34,7 +34,7 @@ jobs:
           go-version-file: go.mod  # Use version from go.mod
 
       - name: Check gofmt
-        run: test -z "$(gofmt -l .)"
+        run: test -z "$(gofmt -l . || echo gofmt failed)"
 
       - name: Check go mod tidy
         run: |

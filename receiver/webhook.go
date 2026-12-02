@@ -113,6 +113,7 @@ func NewWebhookHandler(
 		MaxRequests: cfg.BreakerMaxRequests,
 		Interval:    cfg.BreakerInterval,
 		Timeout:     cfg.BreakerTimeout,
+		IsExcluded:  isWebhookRequestError,
 	})
 
 	for _, opt := range opts {
@@ -187,6 +188,11 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusOK)
+}
+
+// isWebhookRequestError is the default breaker's IsExcluded. B-158 red stub: it excludes nothing yet.
+func isWebhookRequestError(err error) bool {
+	return false
 }
 
 // processUpdate handles the actual update processing (inside circuit breaker)

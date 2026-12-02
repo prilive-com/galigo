@@ -57,9 +57,10 @@ func b135Batch(elems ...string) string {
 // b135Max returns n as decimal text, built with strconv (no 64-bit literal, B-140).
 func b135Max(n int64) string { return strconv.FormatInt(n, 10) }
 
-// b135ChatMember puts status as the old chat member status of a chat_member update with id 2.
+// b135ChatMember puts status as the old chat member status of a chat_member update with id 2. The member's user is
+// a number, so the member does not decode whatever the status is (B-159: an unknown status alone now decodes).
 func b135ChatMember(status string) string {
-	return `{"update_id":2,"chat_member":{"chat":{"id":1,"type":"private"},"from":{"id":1,"is_bot":false,"first_name":"a"},"date":1,"old_chat_member":{"status":` + strconv.Quote(status) + `},"new_chat_member":{"status":"member"}}}`
+	return `{"update_id":2,"chat_member":{"chat":{"id":1,"type":"private"},"from":{"id":1,"is_bot":false,"first_name":"a"},"date":1,"old_chat_member":{"status":` + strconv.Quote(status) + `,"user":7},"new_chat_member":{"status":"member"}}}`
 }
 
 // b135L2 has a wrong type under MESSAGE.TeXt: the decode error's field path holds that input text.
@@ -1075,7 +1076,16 @@ func TestB135NoValueInLog(t *testing.T) {
 	require.Contains(t, baseErr.Error(), "MESSAGE.TeXt", "setup: the baseline decode error holds the input path")
 	needles2 := []string{"MESSAGE", "TeXt", "TEXT"}
 
+	l1Setup := func(t *testing.T) {
+		t.Helper()
+		err := json.Unmarshal([]byte(l1), &tg.Update{})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), b135Mark, "setup: the decode error holds the mark")
+		require.Contains(t, err.Error(), b135Token, "setup: the decode error holds the token")
+	}
+
 	t.Run("L1 polling", func(t *testing.T) {
+		l1Setup(t)
 		s := b135Poll(t, b135PollOpts{token: b135Token, bodies: []string{b135Batch(l1)}})
 		b135OneWarn(t, s.recs, 2)
 		assert.Equal(t, []string{"2 decode_error"}, s.args)
@@ -1088,6 +1098,7 @@ func TestB135NoValueInLog(t *testing.T) {
 		b135NoText(t, s.recs, s.args, needles2)
 	})
 	t.Run("L3 webhook", func(t *testing.T) {
+		l1Setup(t)
 		f := b135Hook(t, DeliveryPolicyBlock, 0, nil, true)
 		code, _ := f.post(t, l1)
 		assert.Equal(t, 200, code)
@@ -1126,7 +1137,13 @@ func TestB135B71Drop(t *testing.T) {
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
-			s := b135Poll(t, b135PollOpts{token: r.token, bodies: []string{b135Batch(strings.TrimSuffix(strings.TrimPrefix(r.body, `{"ok":true,"result":[`), `]}`))}})
+			upd := strings.TrimSuffix(strings.TrimPrefix(r.body, `{"ok":true,"result":[`), `]}`)
+			if strings.HasPrefix(r.name, "nested status") {
+				err := json.Unmarshal([]byte(upd), &tg.Update{})
+				require.Error(t, err)
+				require.Contains(t, err.Error(), r.token, "setup: the decode error holds the token")
+			}
+			s := b135Poll(t, b135PollOpts{token: r.token, bodies: []string{b135Batch(upd)}})
 			assert.Equal(t, []string{"1 decode_error"}, s.args, "one drop")
 			b135OneWarn(t, s.recs, 1)
 			b135NoText(t, s.recs, s.args, b135Windows(r.token))

@@ -123,6 +123,16 @@ type ChatMemberBanned struct {
 func (ChatMemberBanned) chatMember()    {}
 func (ChatMemberBanned) Status() string { return "kicked" }
 
+// ChatMemberUnknown is a B-159 red-commit stub; the implementation commit replaces it.
+type ChatMemberUnknown struct {
+	chatMemberBase
+	RawStatus string          `json:"status"`
+	Raw       json.RawMessage `json:"-"`
+}
+
+func (*ChatMemberUnknown) chatMember()      {}
+func (m *ChatMemberUnknown) Status() string { return m.RawStatus }
+
 // UnmarshalChatMember deserializes JSON into the correct ChatMember concrete type.
 func UnmarshalChatMember(data []byte) (ChatMember, error) {
 	var probe struct {

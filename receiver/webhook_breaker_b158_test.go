@@ -98,17 +98,16 @@ func b158Empty(t *testing.T, updates chan tg.Update) {
 	}
 }
 
-// b158LogText prints records as text, so that slog.Value kinds (Int64 or Int) do not decide equality.
-func b158LogText(recs []testutil.LogRecord) []string {
-	out := make([]string, 0, len(recs))
-	for _, r := range recs {
-		parts := []string{r.Level.String(), r.Message}
-		for _, a := range r.Attrs {
-			parts = append(parts, a.String())
-		}
-		out = append(out, strings.Join(parts, " "))
-	}
-	return out
+// b158OneRefusalLog checks that recs is exactly one record: level Error, the message msg and exactly one attribute,
+// the number code (O-C1-04, O-C2-03).
+func b158OneRefusalLog(t *testing.T, recs []testutil.LogRecord, msg string, code int, i int) {
+	t.Helper()
+	require.Len(t, recs, 1, "records of refusal %d", i)
+	r := recs[0]
+	require.Equal(t, slog.LevelError, r.Level, "level of refusal %d", i)
+	require.Equal(t, msg, r.Message, "message of refusal %d", i)
+	require.Len(t, r.Attrs, 1, "attributes of refusal %d: %v", i, r.Attrs)
+	require.True(t, r.Attrs[0].Equal(slog.Int("code", code)), "attribute of refusal %d: %v", i, r.Attrs[0])
 }
 
 // R1-R3: 50 refusals of one kind, then a good update is delivered. Each refusal keeps its answer and its one Error log.
@@ -135,11 +134,10 @@ func TestB158_R1R3_RefusalsDoNotTrip(t *testing.T) {
 			h := receiver.NewWebhookHandler(slog.New(lg), updates, cfg)
 			seen := len(lg.Records())
 			msg := strings.TrimSuffix(c.want.body, "\n")
-			want := []testutil.LogRecord{{Level: slog.LevelError, Message: msg, Attrs: []slog.Attr{slog.Int("code", c.want.code)}}}
 			for i := range 50 {
 				require.Equal(t, c.want, b158Serve(h, c.body()), "refusal %d", i+1)
 				recs := lg.Records() // every record, also attributes bound with With or WithGroup
-				require.Equal(t, b158LogText(want), b158LogText(recs[seen:]), "log of refusal %d", i+1)
+				b158OneRefusalLog(t, recs[seen:], msg, c.want.code, i+1)
 				seen = len(recs)
 			}
 			require.Equal(t, b158Answer{http.StatusOK, ""}, b158Text(h, b158Good), "the good update after 50 refusals")

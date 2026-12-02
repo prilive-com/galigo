@@ -348,10 +348,15 @@ func TestB159_I2(t *testing.T) {
 		assert.False(t, val.Implements(iface), "the value type must not implement %s", name)
 		assert.True(t, ptr.Implements(iface), "the pointer must implement %s", name)
 	}
-	for name, typ := range map[string]reflect.Type{"Raw": reflect.TypeFor[json.RawMessage](), "RawStatus": reflect.TypeFor[string]()} {
+	// Field types and JSON tags (C2-03): status is a required key, so its tag has no omitempty.
+	for name, want := range map[string]struct {
+		typ reflect.Type
+		tag string
+	}{"Raw": {reflect.TypeFor[json.RawMessage](), "-"}, "RawStatus": {reflect.TypeFor[string](), "status"}} {
 		f, ok := val.FieldByName(name)
 		if assert.True(t, ok, "field %s", name) {
-			assert.Equal(t, typ, f.Type, "field %s", name)
+			assert.Equal(t, want.typ, f.Type, "field %s", name)
+			assert.Equal(t, want.tag, f.Tag.Get("json"), "json tag of field %s", name)
 		}
 	}
 }

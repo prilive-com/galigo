@@ -142,11 +142,11 @@ func (*ChatMemberUnknown) chatMember()      {}
 func (m *ChatMemberUnknown) Status() string { return m.RawStatus }
 
 // UnmarshalChatMember deserializes JSON into the correct ChatMember concrete type. The outcomes, in order:
-//   - the status cannot be read (not JSON, not an object or null, or a status that is not a string or null):
-//     an error "failed to probe chat member status: ...";
+//   - the status cannot be read (not JSON, a JSON value that is neither an object nor null, or a status that is
+//     not a string or null): an error "failed to probe chat member status: ...";
 //   - one of the six known statuses: that type, or an error "failed to unmarshal chat member (<status>): ..." when
 //     the member does not decode;
-//   - an empty status (missing, null or ""): the error `unknown chat member status: ""`;
+//   - an empty status (missing, null or "", or a null member): the error `unknown chat member status: ""`;
 //   - any other status: a *ChatMemberUnknown with a copy of data in Raw, or an error
 //     "failed to unmarshal chat member ("<status>"): ..." (the status quoted) when the member does not decode.
 //

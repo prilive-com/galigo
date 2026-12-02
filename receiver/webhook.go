@@ -51,7 +51,9 @@ func WithWebhookRateLimit(rps float64, burst int) WebhookOption {
 	}
 }
 
-// WithWebhookCircuitBreaker sets a custom circuit breaker.
+// WithWebhookCircuitBreaker sets a custom circuit breaker. The handler uses it as it is, with its own IsSuccessful
+// and IsExcluded rules, in place of the default breaker. To keep the default rule that a request refused while its
+// body is read or decoded does not count, set IsExcluded as ExampleWithWebhookCircuitBreaker shows.
 func WithWebhookCircuitBreaker(breaker *gobreaker.CircuitBreaker[any]) WebhookOption {
 	return func(h *WebhookHandler) {
 		h.breaker = breaker
@@ -75,6 +77,11 @@ func WithWebhookMaxBodySize(size int64) WebhookOption {
 // If cfg.WebhookSecret is not empty and is outside Telegram's rule (1-256 characters, only A-Z, a-z, 0-9, _ and -),
 // it logs one warning without the secret and still builds the handler, which compares requests with that secret.
 // The updates channel must be bidirectional (chan tg.Update) if using DeliveryPolicyDropOldest.
+// The default circuit breaker uses cfg.BreakerMaxRequests, cfg.BreakerInterval and cfg.BreakerTimeout. It opens after
+// more than 5 failures in a row; with a positive cfg.BreakerInterval the counts are cleared at each interval, and in
+// half-open one counted failure opens it again. A request refused while its body is read or decoded (invalid JSON,
+// payload too large, failed to read body) counts as neither a success nor a failure, so bad requests do not lock out
+// good updates. A panic while an update is decoded or delivered still counts as a failure.
 func NewWebhookHandler(
 	logger *slog.Logger,
 	updates chan tg.Update,
@@ -113,6 +120,7 @@ func NewWebhookHandler(
 		MaxRequests: cfg.BreakerMaxRequests,
 		Interval:    cfg.BreakerInterval,
 		Timeout:     cfg.BreakerTimeout,
+		IsExcluded:  isWebhookRequestError,
 	})
 
 	for _, opt := range opts {
@@ -187,6 +195,15 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusOK)
+}
+
+// isWebhookRequestError is the default breaker's IsExcluded rule (B-158). processUpdate returns a *WebhookError only
+// when it refuses one request while it reads or decodes the body (invalid JSON, payload too large, failed to read
+// body). That tells nothing about whether other requests can be served, so the breaker counts such a result as
+// neither a success nor a failure. Any other error, and a panic inside the breaker, still counts as a failure.
+func isWebhookRequestError(err error) bool {
+	var we *WebhookError
+	return errors.As(err, &we)
 }
 
 // processUpdate handles the actual update processing (inside circuit breaker)

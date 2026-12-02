@@ -12,7 +12,7 @@ galigo is designed for high-load environments where reliability matters. Unlike 
 
 ## Features
 
-- **Resilient** — Circuit breaker prevents cascading failures; only trips on 5xx/network errors, not user errors
+- **Resilient** — Circuit breakers prevent cascading failures; the sender's does not trip on Telegram's 4xx answers, and the webhook handler's ignores bad requests
 - **Respectful** — Smart rate limiting with per-chat and global limits; auto-handles 429 Retry-After
 - **Secure** — fmt and slog redact the bot token, the webhook secret and the client and config types that hold them, and fmt and slog's text handler redact the payment `ProviderToken` of the invoice requests (JSON still sends it); errors from `http.NewRequestWithContext` and `http.Client.Do` are scrubbed of the token (some paths still print a secret: see [SECURITY.md](.github/SECURITY.md)); TLS 1.2+ enforced
 - **Broad** — most of the Telegram Bot API up to 10.4, including Stars, Gifts, Business, and Forum Topics
@@ -274,7 +274,7 @@ Prevents cascading failures when Telegram is unavailable:
 
 - Opens after 50% failure rate (minimum 3 requests in 60s window)
 - Half-open state after 30s timeout
-- Only server errors (5xx) and network errors trip the breaker
+- Server errors (5xx), network errors, request-build and response errors trip the breaker; a cancelled request or one that passed its deadline does not
 - Client errors (4xx) never trip — prevents self-inflicted outages
 
 ### Rate Limiting

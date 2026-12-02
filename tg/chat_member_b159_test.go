@@ -275,11 +275,9 @@ func TestB159_K1(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			m, err := UnmarshalChatMember([]byte(r.in))
 			require.NoError(t, err)
-			require.True(t, m != nil, "nil member")
 			_, unknown := m.(*ChatMemberUnknown)
 			assert.False(t, unknown)
-			require.NotNil(t, m.GetUser())
-			assert.Equal(t, int64(9), m.GetUser().ID)
+			// The concrete value type is checked before any method call, so a nil or a typed nil fails the row (O-C1-02).
 			switch v := m.(type) {
 			case ChatMemberOwner:
 				assert.Equal(t, "t", v.CustomTitle)
@@ -295,6 +293,8 @@ func TestB159_K1(t *testing.T) {
 			default:
 				t.Fatalf("type %T", m)
 			}
+			require.NotNil(t, m.GetUser())
+			assert.Equal(t, int64(9), m.GetUser().ID)
 			assert.Equal(t, r.name, m.Status())
 		})
 	}

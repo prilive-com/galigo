@@ -387,8 +387,8 @@ func evCount(ev map[string]any, k string) int {
 // dropPermanent, an item whose error is a non-retryable *tg.APIError (for example 400 "message to delete not found")
 // is dropped instead: a retry cannot help it, and it is still reported here. It returns the evidence (deleted_count
 // counts messages only; sticker_sets_deleted, tags_cleared, ephemeral_deleted and failed only when non-zero) and one
-// error per failed item, naming the item (never a user id for an ephemeral message: a positive chat id prints as
-// "private") and wrapping the sender's error (B-30, B-55, B-65 65a).
+// error per failed item, naming the item (never a user id: a positive chat id prints as "private" and a member tag
+// names its member "user", B-124) and wrapping the sender's error (B-30, B-55, B-65 65a).
 func deleteTracked(ctx context.Context, rt *Runtime, dropPermanent bool) (map[string]any, []error) {
 	var failed []error
 	try := func(label string, call func(context.Context) error) (done, keep bool) {

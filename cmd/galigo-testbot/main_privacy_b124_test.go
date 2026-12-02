@@ -63,6 +63,7 @@ func TestB124_R14_ServeUpdates(t *testing.T) {
 		return tg.Update{Message: &tg.Message{MessageID: 1, From: from, Chat: &tg.Chat{ID: b124A, Type: "private"}, Text: text}}
 	}
 	user := func(id int64) *tg.User { return &tg.User{ID: id} }
+	inGroup := func(u tg.Update) tg.Update { u.Message.Chat = &tg.Chat{ID: b124Group, Type: "supergroup"}; return u }
 	for _, c := range []struct {
 		name    string
 		admins  []int64
@@ -75,6 +76,7 @@ func TestB124_R14_ServeUpdates(t *testing.T) {
 		{"non-admin command", []int64{b124A}, msg(user(b124N), "/run x"), "level=WARN msg=\"unauthorized user\" user_id=7700000099\n", 0},
 		{"admin hello", []int64{b124A}, msg(user(b124A), "hello"), "", 0},
 		{"admin help", []int64{b124A}, msg(user(b124A), "/help"), "", 1},
+		{"admin help in a group", []int64{b124A}, inGroup(msg(user(b124A), "/help")), "", 1}, // O-C2-04: reply chat != sender
 		{"no From, help", []int64{b124A}, msg(nil, "/help"), "level=WARN msg=\"unauthorized user\" user_id=0\n", 0},
 		{"no From, help, 0 an admin", []int64{0, b124A}, msg(nil, "/help"), "", 1},                                                            // O-T2-04
 		{"admin help, second admin", []int64{b124B, b124A}, msg(user(b124A), "/help"), "", 1},                                                 // O-T3-01
@@ -105,7 +107,7 @@ func TestB124_R14_ServeUpdates(t *testing.T) {
 					Text   string `json:"text"`
 				}
 				require.NoError(t, json.Unmarshal(last.Body, &body))
-				assert.Equal(t, b124A, body.ChatID, "to the chat of the command")
+				assert.Equal(t, c.update.Message.Chat.ID, body.ChatID, "to the chat of the command")
 				assert.True(t, strings.HasPrefix(body.Text, "galigo-testbot Commands:"), "the help text, not another reply (O-C1-03)")
 			}
 		})
@@ -313,11 +315,15 @@ func TestB124_R19_Wiring(t *testing.T) {
 	}
 	ri := funcs["runInteractive"]
 	assert.Equal(t, 1, count(ri, callOf("serveUpdates")), "runInteractive calls serveUpdates once")
-	direct := func(n ast.Node) bool { // a plain statement: not under go or defer, so runInteractive waits for it (O-C1-02)
-		st, ok := n.(*ast.ExprStmt)
-		return ok && callOf("serveUpdates")(st.X)
+	// A plain statement at the top level of the body: not under go, defer, a func literal or a branch, so
+	// runInteractive always waits for it (O-C1-02, O-C2-03, A-C2-01).
+	direct := 0
+	for _, st := range ri.Body.List {
+		if es, ok := st.(*ast.ExprStmt); ok && callOf("serveUpdates")(es.X) {
+			direct++
+		}
 	}
-	assert.Equal(t, 1, count(ri, direct), "runInteractive calls serveUpdates as a plain statement")
+	assert.Equal(t, 1, direct, "runInteractive calls serveUpdates as a top-level statement of its body")
 	assert.Equal(t, 0, count(ri, isRange), "runInteractive has no update loop of its own")
 	assert.Equal(t, 0, count(ri, callOf("IsAdmin")))
 	assert.Equal(t, 1, count(f, callOf("IsAdmin")), "one admin check in main.go")

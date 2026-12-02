@@ -42,10 +42,10 @@ galigo uses [sony/gobreaker](https://github.com/sony/gobreaker) for circuit brea
 | Failure threshold | 50% of requests in 60s window (minimum 3 requests) |
 | Half-open state | Allows 5 probe requests |
 | Recovery timeout | 30 seconds |
-| Trips on | Every other error inside the breaker: 5xx responses, network errors, request-build and response errors, a TLS handshake timeout |
-| Does NOT trip on | Telegram API errors with a 4xx code, including 429 (prevents self-inflicted outages); an error that matches context cancel or deadline (`RequestTimeout`, a response-header timeout) |
+| Trips on | Every other error returned inside the breaker: Telegram API errors with a 5xx code, network errors, request-build errors, response envelope errors (for example a body that is not JSON, whatever its HTTP status, or a body over the size limit), a TLS handshake timeout |
+| Does NOT trip on | Telegram API errors with a 4xx code, including 429 (prevents self-inflicted outages); an error that matches context cancel or deadline: your context, `RequestTimeout`, the 10 s dial timeout and the 10 s response-header timeout. A method's `result` is decoded after the breaker, so its decode error does not count |
 
-**Why 4xx errors don't trip the breaker:** A 400 Bad Request or 403 Forbidden is a client error — your request was wrong, not the server. Tripping the breaker on 4xx would cause a self-inflicted outage when sending to blocked users or invalid chats.
+**Why Telegram API 4xx errors don't trip the breaker:** A 400 Bad Request or 403 Forbidden from the Bot API is a client error — your request was wrong, not the server. Tripping the breaker on 4xx would cause a self-inflicted outage when sending to blocked users or invalid chats.
 
 **The webhook handler's breaker** (`receiver.NewWebhookHandler`) uses `Config.BreakerMaxRequests`, `Config.BreakerInterval` and `Config.BreakerTimeout`, and opens after more than 5 failures in a row. A request refused while its body is read or decoded (`invalid JSON`, `payload too large`, `failed to read body`) counts as neither a success nor a failure, so bad requests do not lock out good updates. A panic while an update is decoded or delivered still counts. A breaker passed with `receiver.WithWebhookCircuitBreaker` keeps its own rules; `ExampleWithWebhookCircuitBreaker` shows how to set the same `IsExcluded` rule.
 

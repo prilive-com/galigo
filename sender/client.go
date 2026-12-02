@@ -909,9 +909,10 @@ func (c *Client) parseMessage(resp *apiResponse) (*tg.Message, error) {
 }
 
 // isBreakerSuccess determines if an error should count as a circuit breaker failure.
-// Every error returned inside the breaker counts as a failure (5xx, network, request-build and response errors, a TLS
-// handshake timeout), except a Telegram API error with a 4xx code and an error that matches context cancel or deadline.
-// Client errors (4xx) including 429 are NOT breaker failures.
+// Every error returned inside the breaker counts as a failure (an API error with a 5xx code, network, request-build and
+// response envelope errors, a TLS handshake timeout), except a Telegram API error with a 4xx code and an error that
+// matches context cancel or deadline (also the dial and response-header timeouts). The code is the decoded API
+// error_code, not the HTTP status. Telegram API errors with a 4xx code, including 429, are NOT breaker failures.
 // 429 is rate pressure (self-inflicted), not service degradation — handle via retry_after.
 func isBreakerSuccess(err error) bool {
 	if err == nil {

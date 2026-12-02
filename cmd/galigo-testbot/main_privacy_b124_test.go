@@ -77,6 +77,7 @@ func TestB124_R14_ServeUpdates(t *testing.T) {
 		{"admin hello", []int64{b124A}, msg(user(b124A), "hello"), "", 0},
 		{"admin help", []int64{b124A}, msg(user(b124A), "/help"), "", 1},
 		{"admin help in a group", []int64{b124A}, inGroup(msg(user(b124A), "/help")), "", 1}, // O-C2-04: reply chat != sender
+		{"admin run in a group", []int64{b124A}, inGroup(msg(user(b124A), "/run")), "", 1},   // O-C3-03: /run replies there too
 		{"no From, help", []int64{b124A}, msg(nil, "/help"), "level=WARN msg=\"unauthorized user\" user_id=0\n", 0},
 		{"no From, help, 0 an admin", []int64{0, b124A}, msg(nil, "/help"), "", 1},                                                            // O-T2-04
 		{"admin help, second admin", []int64{b124B, b124A}, msg(user(b124A), "/help"), "", 1},                                                 // O-T3-01
@@ -108,7 +109,11 @@ func TestB124_R14_ServeUpdates(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal(last.Body, &body))
 				assert.Equal(t, c.update.Message.Chat.ID, body.ChatID, "to the chat of the command")
-				assert.True(t, strings.HasPrefix(body.Text, "galigo-testbot Commands:"), "the help text, not another reply (O-C1-03)")
+				want := "galigo-testbot Commands:"
+				if strings.HasPrefix(c.update.Message.Text, "/run") {
+					want = "Usage: /run <suite>"
+				}
+				assert.True(t, strings.HasPrefix(body.Text, want), "the command's own reply, not another (O-C1-03)")
 			}
 		})
 	}
@@ -324,6 +329,28 @@ func TestB124_R19_Wiring(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, direct, "runInteractive calls serveUpdates as a top-level statement of its body")
+	// It reads the channel the poller writes to (O-C3-02): the last argument is the same variable as the second
+	// argument of the one NewPollingClient call.
+	var pollCh, serveCh string
+	ast.Inspect(ri, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			last := func(i int) string {
+				if id, ok := call.Args[i].(*ast.Ident); ok {
+					return id.Name
+				}
+				return "<not a variable>"
+			}
+			if callOf("NewPollingClient")(call) && len(call.Args) > 1 {
+				pollCh = last(1)
+			}
+			if callOf("serveUpdates")(call) && len(call.Args) > 0 {
+				serveCh = last(len(call.Args) - 1)
+			}
+		}
+		return true
+	})
+	require.NotEmpty(t, pollCh, "runInteractive builds the poller")
+	assert.Equal(t, pollCh, serveCh, "serveUpdates reads the poller's channel")
 	assert.Equal(t, 0, count(ri, isRange), "runInteractive has no update loop of its own")
 	assert.Equal(t, 0, count(ri, callOf("IsAdmin")))
 	assert.Equal(t, 1, count(f, callOf("IsAdmin")), "one admin check in main.go")

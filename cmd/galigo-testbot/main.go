@@ -527,7 +527,7 @@ func serveUpdates(ctx context.Context, cfg *config.Config, senderClient *sender.
 		}
 
 		// Only a command attempt is checked and logged: a non-admin's ordinary message is ignored without a log line,
-		// so the log names no user who only talks in the chat (B-125).
+		// so the log names no user who only talks in the chat (B-124).
 		text := msg.Text
 		if !strings.HasPrefix(text, "/") {
 			continue

@@ -432,7 +432,7 @@ func runInteractiveSuite(cfg *config.Config, senderClient *sender.Client, logger
 			if update.CallbackQuery != nil {
 				select {
 				case callbackChan <- update.CallbackQuery:
-					// No query id: it packs part of the user id (B-124).
+					// No query id: it can hold part of the user id (B-124).
 					logger.Debug("forwarded callback query", "data", update.CallbackQuery.Data)
 				default:
 					logger.Warn("callback channel full, dropping query")

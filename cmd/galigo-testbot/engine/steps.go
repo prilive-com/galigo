@@ -1141,7 +1141,7 @@ func (s *WaitForCallbackStep) Execute(ctx context.Context, rt *Runtime) (*StepRe
 		rt.CapturedFileIDs["callback_query_id"] = cb.ID
 		return &StepResult{
 			Method: "waitForCallback",
-			// No callback query id and no user id (B-124): the id packs part of the user id; the request keeps it.
+			// No callback query id and no user id (B-124): the id can hold part of the user id; the request keeps it.
 			Evidence: map[string]any{
 				"callback_data":    cb.Data,
 				"from_first_admin": cb.From != nil && cb.From.ID == rt.AdminUserID,

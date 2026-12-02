@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,7 +98,15 @@ func TestB124_R14_ServeUpdates(t *testing.T) {
 			assert.Equal(t, c.wantLog, buf.String())
 			require.Equal(t, c.wantReq, server.CaptureCount())
 			if c.wantReq == 1 {
-				assert.Equal(t, b124Path("sendMessage"), server.LastCapture().Path, "the help reply")
+				last := server.LastCapture()
+				assert.Equal(t, b124Path("sendMessage"), last.Path, "the help reply")
+				var body struct {
+					ChatID int64  `json:"chat_id"`
+					Text   string `json:"text"`
+				}
+				require.NoError(t, json.Unmarshal(last.Body, &body))
+				assert.Equal(t, b124A, body.ChatID, "to the chat of the command")
+				assert.True(t, strings.HasPrefix(body.Text, "galigo-testbot Commands:"), "the help text, not another reply (O-C1-03)")
 			}
 		})
 	}
@@ -207,6 +216,7 @@ func TestB124_R16_WholeRun(t *testing.T) {
 	require.Len(t, rep.Scenarios, 1)
 	steps := rep.Scenarios[0].Steps
 	const quoteErr = "sendMessage: quote rich_texts differ from the sent value at index 0 (1 texts, want 1)"
+	const cleanupLine = "message private/7: galigo: deleteMessage failed: Bad Request: Bad Request: b124 fixed failure (code=400)"
 	want := []struct {
 		method, ev, err string
 		ok              bool
@@ -247,12 +257,12 @@ func TestB124_R16_WholeRun(t *testing.T) {
 		failed, _ := ev["failed"].([]any)
 		if assert.Len(t, failed, 1) {
 			line, _ := failed[0].(string)
-			assert.Regexp(t, `^message private/7: .*b124 fixed failure`, line)
+			assert.Equal(t, cleanupLine, line) // the whole line (O-C1-04)
 			assert.Equal(t, line, c.Error)
 		}
 	}
-	assert.Contains(t, rep.Scenarios[0].Error, quoteErr)
-	assert.Contains(t, rep.Scenarios[0].Error, "cleanup after stop: message private/7: ")
+	assert.Equal(t, `step "sendMessage (rich quote L)" failed: `+quoteErr+"; cleanup after stop: "+cleanupLine,
+		rep.Scenarios[0].Error, "the whole scenario error: the quote failure and the cleanup, nothing else (O-C1-04)")
 	b124NoID(t, string(saved))
 	b124NoID(t, logBuf.String())
 }
@@ -303,6 +313,11 @@ func TestB124_R19_Wiring(t *testing.T) {
 	}
 	ri := funcs["runInteractive"]
 	assert.Equal(t, 1, count(ri, callOf("serveUpdates")), "runInteractive calls serveUpdates once")
+	direct := func(n ast.Node) bool { // a plain statement: not under go or defer, so runInteractive waits for it (O-C1-02)
+		st, ok := n.(*ast.ExprStmt)
+		return ok && callOf("serveUpdates")(st.X)
+	}
+	assert.Equal(t, 1, count(ri, direct), "runInteractive calls serveUpdates as a plain statement")
 	assert.Equal(t, 0, count(ri, isRange), "runInteractive has no update loop of its own")
 	assert.Equal(t, 0, count(ri, callOf("IsAdmin")))
 	assert.Equal(t, 1, count(f, callOf("IsAdmin")), "one admin check in main.go")

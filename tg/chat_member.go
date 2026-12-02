@@ -13,6 +13,7 @@ import (
 //   - ChatMemberRestricted
 //   - ChatMemberLeft
 //   - ChatMemberBanned
+//   - *ChatMemberUnknown (a status this version of galigo does not know; a pointer)
 type ChatMember interface {
 	// chatMember is a marker method to seal the interface.
 	chatMember()
@@ -123,7 +124,14 @@ type ChatMemberBanned struct {
 func (ChatMemberBanned) chatMember()    {}
 func (ChatMemberBanned) Status() string { return "kicked" }
 
-// ChatMemberUnknown is a B-159 red-commit stub; the implementation commit replaces it.
+// ChatMemberUnknown is a chat member with a status this version of galigo does not know (one added in a later Bot
+// API version). Status returns that status as received, and Raw holds the member's JSON as received.
+//
+// It is used as a pointer: only *ChatMemberUnknown implements ChatMember, so a type switch needs
+// case *tg.ChatMemberUnknown. Raw is a slice, so a value would make == and map keys panic. Two decoded members are
+// never equal; compare Status() and Raw. json.Marshal writes only user and status; Raw holds the whole object.
+// The helpers IsOwner, IsAdmin, IsMember, IsRestricted, IsBanned and HasLeft all return false for it, so handle it
+// on its own (do not read !IsBanned && !HasLeft as "present").
 type ChatMemberUnknown struct {
 	chatMemberBase
 	RawStatus string          `json:"status"`
@@ -133,7 +141,16 @@ type ChatMemberUnknown struct {
 func (*ChatMemberUnknown) chatMember()      {}
 func (m *ChatMemberUnknown) Status() string { return m.RawStatus }
 
-// UnmarshalChatMember deserializes JSON into the correct ChatMember concrete type.
+// UnmarshalChatMember deserializes JSON into the correct ChatMember concrete type. The outcomes, in order:
+//   - the status cannot be read (not JSON, not an object or null, or a status that is not a string or null):
+//     an error "failed to probe chat member status: ...";
+//   - one of the six known statuses: that type, or an error "failed to unmarshal chat member (<status>): ..." when
+//     the member does not decode;
+//   - an empty status (missing, null or ""): the error `unknown chat member status: ""`;
+//   - any other status: a *ChatMemberUnknown with a copy of data in Raw, or an error
+//     "failed to unmarshal chat member ("<status>"): ..." (the status quoted) when the member does not decode.
+//
+// On an error the result is nil.
 func UnmarshalChatMember(data []byte) (ChatMember, error) {
 	var probe struct {
 		Status string `json:"status"`
@@ -170,8 +187,15 @@ func UnmarshalChatMember(data []byte) (ChatMember, error) {
 		var m ChatMemberBanned
 		err = json.Unmarshal(data, &m)
 		result = m
-	default:
+	case "":
 		return nil, fmt.Errorf("unknown chat member status: %q", probe.Status)
+	default:
+		m := &ChatMemberUnknown{}
+		if err = json.Unmarshal(data, m); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal chat member (%q): %w", probe.Status, err)
+		}
+		m.Raw = copyRaw(data)
+		return m, nil
 	}
 
 	if err != nil {

@@ -95,7 +95,7 @@ func (s *GetUserProfilePhotosStep) Execute(ctx context.Context, rt *Runtime) (*S
 	return &StepResult{
 		Method: "getUserProfilePhotos",
 		Evidence: map[string]any{
-			"user_id":     userID,
+			"user":        "first_admin",
 			"total_count": photos.TotalCount,
 			"photo_count": len(photos.Photos),
 		},

@@ -20,9 +20,9 @@ type SetChatMemberTagStep struct {
 func (s *SetChatMemberTagStep) Name() string { return "setChatMemberTag" }
 
 func (s *SetChatMemberTagStep) Execute(ctx context.Context, rt *Runtime) (*StepResult, error) {
-	userID := rt.TestUserID
+	userID, who := rt.TestUserID, "test_user"
 	if userID == 0 {
-		userID = rt.AdminUserID
+		userID, who = rt.AdminUserID, "first_admin"
 	}
 	if userID == 0 {
 		return nil, Skip("no TestUserID or AdminUserID for setChatMemberTag")
@@ -47,7 +47,7 @@ func (s *SetChatMemberTagStep) Execute(ctx context.Context, rt *Runtime) (*StepR
 
 	return &StepResult{
 		Method:   "setChatMemberTag",
-		Evidence: map[string]any{"user_id": userID, "tag": s.Tag},
+		Evidence: map[string]any{"user": who, "tag": s.Tag},
 	}, nil
 }
 
@@ -59,9 +59,9 @@ type VerifyChatMemberTagStep struct {
 func (s *VerifyChatMemberTagStep) Name() string { return "getChatMember (verify tag)" }
 
 func (s *VerifyChatMemberTagStep) Execute(ctx context.Context, rt *Runtime) (*StepResult, error) {
-	userID := rt.TestUserID
+	userID, who := rt.TestUserID, "test_user"
 	if userID == 0 {
-		userID = rt.AdminUserID
+		userID, who = rt.AdminUserID, "first_admin"
 	}
 	if userID == 0 {
 		return nil, Skip("no TestUserID or AdminUserID for tag readback")
@@ -89,7 +89,7 @@ func (s *VerifyChatMemberTagStep) Execute(ctx context.Context, rt *Runtime) (*St
 	return &StepResult{
 		Method: "getChatMember",
 		Evidence: map[string]any{
-			"user_id": userID, "expected_tag": s.ExpectedTag,
+			"user": who, "expected_tag": s.ExpectedTag,
 			"actual_tag": actualTag, "tags_match": true,
 		},
 	}, nil

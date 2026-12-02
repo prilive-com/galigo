@@ -24,7 +24,7 @@ func (s *GetUserProfileAudiosStep) Execute(ctx context.Context, rt *Runtime) (*S
 	}
 
 	evidence := map[string]any{
-		"user_id":     userID,
+		"user":        "first_admin",
 		"total_count": audios.TotalCount,
 		"audio_count": len(audios.Audios),
 	}
@@ -55,7 +55,7 @@ func (s *VerifyChatInfo94Step) Execute(ctx context.Context, rt *Runtime) (*StepR
 	}
 
 	evidence := map[string]any{
-		"chat_id":   chat.ID,
+		"chat_id":   ChatRef(chat.ID),
 		"chat_type": chat.Type,
 	}
 

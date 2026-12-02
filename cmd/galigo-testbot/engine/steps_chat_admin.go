@@ -36,7 +36,7 @@ func (s *GetChatStep) Execute(ctx context.Context, rt *Runtime) (*StepResult, er
 	return &StepResult{
 		Method: "getChat",
 		Evidence: map[string]any{
-			"chat_id": chat.ID,
+			"chat_id": ChatRef(chat.ID),
 			"type":    chat.Type,
 			"title":   chat.Title,
 		},

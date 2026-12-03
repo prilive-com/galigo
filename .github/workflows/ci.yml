@@ -117,14 +117,6 @@ jobs:
           go test -coverprofile=coverage.out -covermode=atomic \
             -shuffle=on -count=1 -timeout=10m ./...
 
-      - name: B26 temporary fixture
-        run: |
-          mv coverage.out coverage.real && printf 'mode: atomic\ngithub.com/prilive-com/galigo/zz_b26_missing.go:1.1,2.2 1 1\n' > coverage.out
-          readlink -f "$(command -v awk)"
-          { awk --version 2>&1 || awk -W version 2>&1; } | head -1
-          locale
-          echo "$BASH_VERSION"
-
       - name: Check coverage threshold
         shell: bash
         run: |
@@ -142,9 +134,6 @@ jobs:
             exit 1
           fi
           echo "✅ Coverage meets threshold"
-
-      - name: B26 temporary restore
-        run: mv coverage.real coverage.out
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5

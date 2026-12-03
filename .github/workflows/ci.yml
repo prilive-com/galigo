@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  COVERAGE_THRESHOLD: 45  # Current: 46%, increase as coverage improves
+  COVERAGE_THRESHOLD: 45  # Raise it as coverage improves
 
 jobs:
   # ============================================================
@@ -118,12 +118,18 @@ jobs:
             -shuffle=on -count=1 -timeout=10m ./...
 
       - name: Check coverage threshold
+        shell: bash
         run: |
-          COVERAGE=$(go tool cover -func=coverage.out | tail -1 | awk '{print $3}' | tr -d '%')
+          COVERAGE=$(go tool cover -func=coverage.out | LC_ALL=C awk '$1 == "total:" {n++; ok = (NF == 3 && $2 == "(statements)" && $3 ~ /^[0-9]+\.[0-9]%$/ && $3 + 0 <= 100); v = $3} END {if (n == 1 && ok) print substr(v, 1, length(v) - 1)}') || { echo "::error::go tool cover failed"; exit 1; }
           echo "Total coverage: ${COVERAGE}%"
+          if [ -z "$COVERAGE" ]; then
+            echo "::error::Could not read the total coverage from go tool cover"
+            exit 1
+          fi
           
           # Check threshold using awk (more portable than bc)
-          if awk "BEGIN {exit !($COVERAGE < ${{ env.COVERAGE_THRESHOLD }})}"; then
+          BELOW=$(awk "BEGIN {print ($COVERAGE < ${{ env.COVERAGE_THRESHOLD }})}") || { echo "::error::Could not compare the coverage with the threshold"; exit 1; }
+          if [ "$BELOW" != 0 ]; then
             echo "::error::Coverage ${COVERAGE}% is below ${{ env.COVERAGE_THRESHOLD }}% threshold"
             exit 1
           fi

@@ -531,13 +531,18 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to `main` or `devel
 
 ### Coverage Gate
 
-CI fails if total coverage is below 45%. The number is `COVERAGE_THRESHOLD` in `.github/workflows/ci.yml`. The `coverage` job runs these commands in two steps. Here they are one script for `bash`, with the 45 written in and `|| exit 1` so that a failing test also stops the script:
+CI fails if total coverage is below 45%, and also if it cannot read the total: `go tool cover` fails, or its output does not have exactly one `total:` line with a total from 0.0% to 100.0%. The number 45 is `COVERAGE_THRESHOLD` in `.github/workflows/ci.yml`. The `coverage` job runs these commands in two steps; the check step uses `shell: bash`, so a failing command in a pipe fails the step. Here they are one script for `bash`, with the 45 written in, `set -o pipefail`, and `|| exit 1` so that a failing command also stops the script:
 
 ```bash
+set -o pipefail
 go test -coverprofile=coverage.out -covermode=atomic -shuffle=on -count=1 -timeout=10m ./... || exit 1
-COVERAGE=$(go tool cover -func=coverage.out | tail -1 | awk '{print $3}' | tr -d '%')
+COVERAGE=$(go tool cover -func=coverage.out | LC_ALL=C awk '$1 == "total:" {n++; ok = (NF == 3 && $2 == "(statements)" && $3 ~ /^[0-9]+\.[0-9]%$/ && $3 + 0 <= 100); v = $3} END {if (n == 1 && ok) print substr(v, 1, length(v) - 1)}') || exit 1
 echo "Total coverage: ${COVERAGE}%"
-if awk "BEGIN {exit !($COVERAGE < 45)}"; then
+if [ -z "$COVERAGE" ]; then
+    exit 1
+fi
+BELOW=$(awk "BEGIN {print ($COVERAGE < 45)}") || exit 1
+if [ "$BELOW" != 0 ]; then
     exit 1
 fi
 ```

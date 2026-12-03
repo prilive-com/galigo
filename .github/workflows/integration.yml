@@ -130,8 +130,8 @@ jobs:
               ;;
           esac
 
-          echo "suite=$SUITE" >> $GITHUB_OUTPUT
-          echo "timeout=$TIMEOUT" >> $GITHUB_OUTPUT
+          echo "suite=$SUITE" >> "$GITHUB_OUTPUT"
+          echo "timeout=$TIMEOUT" >> "$GITHUB_OUTPUT"
 
           echo "════════════════════════════════════════"
           echo "  Suite:   $SUITE"
@@ -156,7 +156,7 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          cat >> $GITHUB_STEP_SUMMARY << EOF
+          cat >> "$GITHUB_STEP_SUMMARY" << EOF
           ## 🤖 Testbot Results
 
           | Property | Value |
@@ -169,7 +169,7 @@ jobs:
           EOF
 
           if [[ "${{ github.event_name }}" == "release" ]]; then
-            echo "| **Release** | \`${{ github.event.release.tag_name }}\` |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Release** | \`${{ github.event.release.tag_name }}\` |" >> "$GITHUB_STEP_SUMMARY"
           fi
 
   # Separate job for failure notification

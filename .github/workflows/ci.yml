@@ -190,10 +190,7 @@ jobs:
           go run ./cmd/galigo-testbot --status | tee method-coverage.txt
           
           # Add to GitHub Step Summary
-          echo "## 📊 Telegram API Method Coverage" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          cat method-coverage.txt >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
+          { echo "## 📊 Telegram API Method Coverage"; echo '```'; cat method-coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # ============================================================
   # JOB 6: Dependency Review - Block vulnerable deps in PRs

@@ -74,19 +74,19 @@ jobs:
           
           if [ -n "$PREV_TAG" ]; then
             echo "### 🚀 Features" >> CHANGELOG.md
-            git log --pretty=format:"* %s (%h)" $PREV_TAG..$CURR_TAG | grep -iE "^.*feat" >> CHANGELOG.md || true
+            git log --pretty=format:"* %s (%h)" "$PREV_TAG..$CURR_TAG" | grep -iE "^.*feat" >> CHANGELOG.md || true
             echo "" >> CHANGELOG.md
             
             echo "### 🐛 Bug Fixes" >> CHANGELOG.md
-            git log --pretty=format:"* %s (%h)" $PREV_TAG..$CURR_TAG | grep -iE "^.*fix" >> CHANGELOG.md || true
+            git log --pretty=format:"* %s (%h)" "$PREV_TAG..$CURR_TAG" | grep -iE "^.*fix" >> CHANGELOG.md || true
             echo "" >> CHANGELOG.md
             
             echo "### 📚 Documentation" >> CHANGELOG.md
-            git log --pretty=format:"* %s (%h)" $PREV_TAG..$CURR_TAG | grep -iE "^.*docs" >> CHANGELOG.md || true
+            git log --pretty=format:"* %s (%h)" "$PREV_TAG..$CURR_TAG" | grep -iE "^.*docs" >> CHANGELOG.md || true
             echo "" >> CHANGELOG.md
             
             echo "### 🔧 Other Changes" >> CHANGELOG.md
-            git log --pretty=format:"* %s (%h)" $PREV_TAG..$CURR_TAG | grep -viE "^.*(feat|fix|docs)" >> CHANGELOG.md || true
+            git log --pretty=format:"* %s (%h)" "$PREV_TAG..$CURR_TAG" | grep -viE "^.*(feat|fix|docs)" >> CHANGELOG.md || true
             echo "" >> CHANGELOG.md
             
             echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/$PREV_TAG...$CURR_TAG" >> CHANGELOG.md
@@ -107,7 +107,7 @@ jobs:
           
           # Create checksums
           cd dist
-          sha256sum * > checksums.txt
+          sha256sum -- * > checksums.txt
 
       - name: Generate SBOM
         uses: anchore/sbom-action@v0

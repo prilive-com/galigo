@@ -190,10 +190,7 @@ jobs:
           go run ./cmd/galigo-testbot --status | tee method-coverage.txt
           
           # Add to GitHub Step Summary
-          echo "## 📊 Telegram API Method Coverage" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          cat method-coverage.txt >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
+          { echo "## 📊 Telegram API Method Coverage"; echo '```'; cat method-coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # ============================================================
   # JOB 6: Dependency Review - Block vulnerable deps in PRs
@@ -209,3 +206,41 @@ jobs:
         with:
           fail-on-severity: high
           deny-licenses: GPL-3.0, AGPL-3.0
+
+  # ============================================================
+  # JOB 7: Workflow Lint - actionlint + shellcheck on .github/workflows
+  # ============================================================
+  workflow-lint:
+    name: Workflow Lint
+    runs-on: ubuntu-latest
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      SHELLCHECK_VERSION: 0.12.0
+      SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install actionlint and shellcheck
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLo actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLo shellcheck.tar.xz "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" actionlint.tar.gz "$SHELLCHECK_SHA256" shellcheck.tar.xz | sha256sum --strict -c -
+          tar -xzf actionlint.tar.gz actionlint
+          tar -xJf shellcheck.tar.xz --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+
+      - name: Run actionlint
+        shell: bash
+        run: |
+          AL="$RUNNER_TEMP/actionlint"
+          SC="$RUNNER_TEMP/shellcheck"
+          "$SC" --version | grep -Fx "version: $SHELLCHECK_VERSION" || { echo "::error::shellcheck is not version $SHELLCHECK_VERSION"; exit 1; }
+          # actionlint skips a shellcheck it cannot run and passes, so a known finding must fail first
+          rc=0
+          # shellcheck disable=SC2016  # the $C in single quotes is the canary's own finding
+          out=$(printf 'on: push\njobs:\n  c:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo $C\n' |
+            "$AL" -shellcheck="$SC" -pyflakes= -stdin-filename canary.yml -) || rc=$?
+          [ "$rc" = 1 ] && [[ "$out" == *"shellcheck reported issue in this script: SC2086:"* ]] || { echo "::error::shellcheck did not run in actionlint (rc $rc): $out"; exit 1; }
+          "$AL" -shellcheck="$SC" -pyflakes=

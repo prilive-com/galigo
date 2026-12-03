@@ -529,6 +529,8 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to `main` or `devel
 
 `govulncheck ./...` runs in `.github/workflows/security.yml` (push and pull request to `main`, and weekly), not in `ci.yml`.
 
+`workflow-lint` runs actionlint 1.7.12 with shellcheck 0.12.0 on `.github/workflows/*.yml` (the release binaries, pinned by sha256 in `ci.yml`); any finding fails it.
+
 ### Coverage Gate
 
 CI fails if total coverage is below 45%, and also if it cannot read the total: `go tool cover` fails, or its output does not have exactly one `total:` line with a total from 0.0% to 100.0%. The number 45 is `COVERAGE_THRESHOLD` in `.github/workflows/ci.yml`. The `coverage` job runs these commands in two steps; the check step uses `shell: bash`, so a failing command in a pipe fails the step. Here they are one script for `bash`, with the 45 written in, `set -o pipefail`, and `|| exit 1` so that a failing command also stops the script:

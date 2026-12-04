@@ -66,33 +66,46 @@ jobs:
       - name: Generate changelog
         id: changelog
         run: |
-          PREV_TAG=$(git describe --abbrev=0 --tags HEAD^ 2>/dev/null || echo "")
           CURR_TAG=${GITHUB_REF#refs/tags/}
-          
-          echo "## What's Changed in ${CURR_TAG}" > CHANGELOG.md
-          echo "" >> CHANGELOG.md
-          
-          if [ -n "$PREV_TAG" ]; then
-            echo "### 🚀 Features" >> CHANGELOG.md
-            git log --pretty=format:"* %s (%h)" "$PREV_TAG..$CURR_TAG" | grep -iE "^.*feat" >> CHANGELOG.md || true
-            echo "" >> CHANGELOG.md
-            
-            echo "### 🐛 Bug Fixes" >> CHANGELOG.md
-            git log --pretty=format:"* %s (%h)" "$PREV_TAG..$CURR_TAG" | grep -iE "^.*fix" >> CHANGELOG.md || true
-            echo "" >> CHANGELOG.md
-            
-            echo "### 📚 Documentation" >> CHANGELOG.md
-            git log --pretty=format:"* %s (%h)" "$PREV_TAG..$CURR_TAG" | grep -iE "^.*docs" >> CHANGELOG.md || true
-            echo "" >> CHANGELOG.md
-            
-            echo "### 🔧 Other Changes" >> CHANGELOG.md
-            git log --pretty=format:"* %s (%h)" "$PREV_TAG..$CURR_TAG" | grep -viE "^.*(feat|fix|docs)" >> CHANGELOG.md || true
-            echo "" >> CHANGELOG.md
-            
-            echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/$PREV_TAG...$CURR_TAG" >> CHANGELOG.md
-          else
-            echo "Initial release" >> CHANGELOG.md
+          SHALLOW=$(git rev-parse --is-shallow-repository)
+          [ "$SHALLOW" = false ] || { echo "::error::The changelog needs the full history (fetch-depth: 0)"; exit 1; }
+          git show-ref --verify "refs/tags/$CURR_TAG" > /dev/null
+          TAGS=$(git tag --merged HEAD^)
+          PREV_TAG=""
+          if [ -n "$TAGS" ]; then
+            PREV_TAG=$(git describe --abbrev=0 --tags HEAD^)
+            git show-ref --verify "refs/tags/$PREV_TAG" > /dev/null
           fi
+
+          {
+            echo "## What's Changed in ${CURR_TAG}"
+            echo ""
+
+            if [ -n "$PREV_TAG" ]; then
+              LOG="$RUNNER_TEMP/changelog-log.txt"
+              git log --pretty=format:"* %s (%h)" "refs/tags/$PREV_TAG..refs/tags/$CURR_TAG" -- > "$LOG"
+
+              echo "### 🚀 Features"
+              grep -iE "^.*feat" "$LOG" || [ $? -eq 1 ]
+              echo ""
+
+              echo "### 🐛 Bug Fixes"
+              grep -iE "^.*fix" "$LOG" || [ $? -eq 1 ]
+              echo ""
+
+              echo "### 📚 Documentation"
+              grep -iE "^.*docs" "$LOG" || [ $? -eq 1 ]
+              echo ""
+
+              echo "### 🔧 Other Changes"
+              grep -viE "^.*(feat|fix|docs)" "$LOG" || [ $? -eq 1 ]
+              echo ""
+
+              echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/$PREV_TAG...$CURR_TAG"
+            else
+              echo "Initial release"
+            fi
+          } > CHANGELOG.md
 
       - name: Build testbot binaries
         run: |

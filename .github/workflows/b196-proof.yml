@@ -1,0 +1,590 @@
+# B-196 runner proof. TEMPORARY: lives only in commit P1 of the B-196 pull request and is removed by commit P2.
+# It runs the new "Run fuzz test" step text on a GitHub runner with the reviewed row tool, reads no secret, and writes
+# nothing outside the runner. It never tags, never releases, never opens an issue and never calls Telegram.
+name: B-196 proof
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE: c4fe09dfc87cf3284e22545982cadc6353ca83cd
+      BASE_BLOB_SHA: 2899d3cbaff3ecbd297b30848ba3c32eacc76201793a95abbbb09f6532f71d78
+      NEW_BLOB_SHA: e1568d10f70736be7d24c703bfe23f5f5e9c03f65f24594de730646a70bc694d
+      TOOL_SHA: 2865736ceccbf4c663ff0ded70f4b0867f63b7dfb128e04a10d5ac425969e51d
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Prepare the proof inputs
+        run: |
+          # B-196 prepare step
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tools" "$RUNNER_TEMP/a5/work" "$RUNNER_TEMP/a5/bin"
+          cat > "$RUNNER_TEMP/tools/rows196.py" <<'ROWS196'
+          #!/usr/bin/env python3
+          """rows196.py - B-196 row runner for the fuzz workflow's "Run fuzz test" step (TEST-PLAN §2). Revision c3 (change round c2).
+
+          Usage: python3 -I -B rows196.py WORKFLOW OUTDIR [--rows F1,F5,...] [--repo DIR]
+
+          It loads WORKFLOW with PyYAML, takes the `run` text of the one step with `id: fuzz` in job `fuzz`, checks that each of
+          the two expressions occurs exactly twice and no other expression is there, renders them, and runs each selected row as
+          a child `bash -e step.sh` (the step's shell, `bash -e {0}`). WORKFLOW, OUTDIR and --repo are made absolute first.
+          Every row has WANTED values for the NEW behaviour. The tool writes one JSON record per row (OUTDIR/rows/<row>.json) and
+          OUTDIR/rows.txt; both name the workflow path, its sha256 and this tool's sha256, taken when the run starts. Exit 0:
+          every selected row matched every field. Exit 1: a mismatch. Exit 2: a tool error (bad arguments, a flag with no
+          value, unknown row, OUTDIR exists, extraction failed, G2 not last, running as root).
+
+          F rows: a fake `go` on PATH (it appends its argv to go-argv.jsonl, so every call is seen), env = PATH (stub bin +
+          /usr/bin:/bin), GITHUB_OUTPUT, HOME, LC_ALL=C and FUZZTIME (the rendered duration, as the workflow env sets it).
+          G rows: the real `go` in --repo (a scratch copy of the exact head tree), env = the caller's env with GITHUB_OUTPUT,
+          GOCACHE and FUZZTIME replaced. G2 edits tg/fuzz_test.go in --repo, so it must be the last row. Each G record keeps
+          the --repo HEAD and its `git status --porcelain` taken before the first G row, and the go output file; g_checks()
+          recomputes the text checks from that file (red196.py reruns it).
+          The same file is embedded byte-for-byte in the P1 proof workflow; it holds no literal Actions expression.
+          c3 (change round c2): the annotation starts its own line, so a failing case's wanted stdout is the go output, a newline,
+          the annotation line (O-C2-01; rows F21/F22: go output with no final newline); every F record keeps the child's stderr,
+          also per case for the matrix rows (O-C2-07); G2 copies the crash input it names to runs/G2/failing-input and records
+          the logged path in got.failing_input (O-C2-08).
+          c3 post-cap (fixed after the third review, not re-reviewed (changes stage)): annot counts every stderr line the runner
+          reads as an `error` command (runner_command, O-C3-02).
+          """
+          import hashlib
+          import json
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+
+          import yaml
+
+          TARGET = "FuzzX"
+          FUZZTIME = "1s"
+          # Built from parts, so this file holds no Actions expression when it is embedded in a workflow (PLAN §14.6).
+          OPEN, CLOSE = "$" + "{" + "{", "}" + "}"
+          EXPR_T = OPEN + " matrix.fuzz-target " + CLOSE
+          EXPR_F = OPEN + " env.FUZZTIME " + CLOSE
+          PKG = "github.com/prilive-com/galigo/tg"
+          # The saved real clean go1.27.0 log, byte for byte (lookups/go-fuzz-FuzzUnmarshalTransactionPartner.txt); F5r.
+          REAL_CLEAN = (
+              "fuzz: elapsed: 0s, gathering baseline coverage: 0/12 completed\n"
+              "fuzz: elapsed: 0s, gathering baseline coverage: 12/12 completed, now fuzzing with 16 workers\n"
+              "fuzz: elapsed: 3s, execs: 108635 (36204/sec), new interesting: 137 (total: 149)\n"
+              "fuzz: elapsed: 4s, execs: 108635 (0/sec), new interesting: 137 (total: 149)\n"
+              "PASS\n"
+              "ok  \tgithub.com/prilive-com/galigo/tg\t34.948s\n"
+          )
+          CRASH = (
+              "--- FAIL: FuzzX (0.10s)\n"
+              "    --- FAIL: FuzzX (0.00s)\n"
+              "        testing.go:1: panic: boom\n"
+              "FAIL\n"
+              "exit status 1\n"
+              "FAIL\tgithub.com/prilive-com/galigo/tg\t0.120s\n"
+          )
+          CLEAN = "PASS\nok  \t%s\t1.000s\n" % PKG
+          LOWER = "--- PASS: TestFailover (0.00s)\nzero failures, Fail-safe\nPASS\nok  \t%s\t1.000s\n" % PKG
+          NOFUZZ = "testing: warning: no fuzz tests to fuzz\nPASS\nok\n"
+          G2_MARKER = "B196-G2-MARKER"
+          FLAG = "fuzz_failed=true\n"
+          CONTROLS = ("F5", "F5r", "F10", "F12", "F13", "F16")
+
+
+          def err_line(go, tee, grep):
+              return "::error::Fuzz run failed: go test exit %d, tee exit %d, grep FAIL exit %d" % (go, tee, grep)
+
+
+          # Each F row: the fake go body (bash; $CRASH, $REAL_CLEAN, $CLEAN, $LOWER, $NOFUZZ are set), a setup, and its WANTED
+          # rc, out (GITHUB_OUTPUT bytes), err (the codes in the ::error:: line, or None), file (fuzz-output.txt bytes, or None
+          # = must not exist) and the go output that tee copies to stdout.
+          F_ROWS = {
+              "F1": dict(go="exit 127", setup=None, rc=1, out=FLAG, err=(127, 0, 1), file="", tee_out=""),
+              "F2": dict(go="echo ok; exit 1", setup=None, rc=1, out=FLAG, err=(1, 0, 1), file="ok\n", tee_out="ok\n"),
+              "F3": dict(go="echo partial; kill -9 $$", setup=None, rc=1, out=FLAG, err=(137, 0, 1), file="partial\n",
+                         tee_out="partial\n"),
+              "F4": dict(go="printf '%s' \"$CRASH\"; exit 1", setup=None, rc=1, out=FLAG, err=(1, 0, 0), file=CRASH,
+                         tee_out=CRASH),
+              "F5": dict(go="printf '%s' \"$CLEAN\"; exit 0", setup=None, rc=0, out="", err=None, file=CLEAN, tee_out=CLEAN),
+              "F5r": dict(go="printf '%s' \"$REAL_CLEAN\"; exit 0", setup=None, rc=0, out="", err=None, file=REAL_CLEAN,
+                          tee_out=REAL_CLEAN),
+              "F6": dict(go="echo '--- FAIL: FuzzX (0.10s)'; exit 0", setup=None, rc=1, out=FLAG, err=(0, 0, 0),
+                         file="--- FAIL: FuzzX (0.10s)\n", tee_out="--- FAIL: FuzzX (0.10s)\n"),
+              "F7": dict(go="printf '%s' \"$CLEAN\"; exit 0", setup="ro_file", rc=1, out=FLAG, err=(0, 1, 1), file="OLD\n",
+                         tee_out=CLEAN),
+              "F7c": dict(go="printf '%s' \"$CLEAN\"; exit 0", setup="ro_dir", rc=1, out=FLAG, err=(0, 1, 2), file=None,
+                          tee_out=CLEAN),
+              "F8": dict(go="printf '%s' \"$CLEAN\"; exit 0", setup="grep2", rc=1, out=FLAG, err=(0, 0, 2), file=CLEAN,
+                         tee_out=CLEAN),
+              "F9": dict(go="exit 127", setup="ro_output", rc=1, out="", err=(127, 0, 1), file="", tee_out=""),
+              "F10": dict(go="printf '%s' \"$NOFUZZ\"; exit 0", setup=None, rc=0, out="", err=None, file=NOFUZZ,
+                          tee_out=NOFUZZ),
+              "F11": dict(go="echo boom >&2; exit 1", setup=None, rc=1, out=FLAG, err=(1, 0, 1), file="boom\n",
+                          tee_out="boom\n"),
+              "F12": dict(go="exit 0", setup=None, rc=0, out="", err=None, file="", tee_out=""),
+              # F13: every shipped matrix target x every workflow_dispatch duration, clean (O-T1-02). Its got/want are lists.
+              "F13": dict(go="printf '%s' \"$CLEAN\"; exit 0", setup="matrix", rc=0, out="", err=None, file=CLEAN,
+                          tee_out=CLEAN),
+              "F14": dict(go="printf '%s' \"$CLEAN\"; exit 0", setup="tee7", rc=1, out=FLAG, err=(0, 7, 1), file=CLEAN,
+                          tee_out=CLEAN),
+              "F15": dict(go="printf '%s' \"$CLEAN\"; exit 0", setup="grep3", rc=1, out=FLAG, err=(0, 0, 3), file=CLEAN,
+                          tee_out=CLEAN),
+              "F16": dict(go="printf '%s' \"$LOWER\"; exit 0", setup=None, rc=0, out="", err=None, file=LOWER, tee_out=LOWER),
+              # F17: go's own usage error exits 2 (go1.27.4 `go bogus` rc 2), T2-A-01.
+              "F17": dict(go="echo 'flag provided but not defined: -x'; exit 2", setup=None, rc=1, out=FLAG, err=(2, 0, 1),
+                          file="flag provided but not defined: -x\n", tee_out="flag provided but not defined: -x\n"),
+              # F18: a hidden failure at the shipped schedule duration with the first real matrix target (O-T2-01).
+              "F18": dict(go="exit 127", setup="real5m", rc=1, out=FLAG, err=(127, 0, 1), file="", tee_out=""),
+              # F19: FAIL inside a word, go exit 0: grep must still match it (O-T2-02).
+              "F19": dict(go="echo '--- FAILURE: FuzzX'; exit 0", setup=None, rc=1, out=FLAG, err=(0, 0, 0),
+                          file="--- FAILURE: FuzzX\n", tee_out="--- FAILURE: FuzzX\n"),
+              # F20: the hidden failure of F1 for every shipped target x duration (O-T3-04). Lists, like F13.
+              "F20": dict(go="exit 127", setup="matrix", rc=1, out=FLAG, err=(127, 0, 1), file="", tee_out=""),
+              # F21: go prints a last line with no newline, then fails: the annotation must still start its own line (O-C2-01).
+              "F21": dict(go="printf partial; exit 127", setup=None, rc=1, out=FLAG, err=(127, 0, 1), file="partial",
+                          tee_out="partial"),
+              # F22: F21 with an unwritable GITHUB_OUTPUT: the annotation is the only signal (O-C2-01).
+              "F22": dict(go="printf partial; exit 127", setup="ro_output", rc=1, out="", err=(127, 0, 1), file="partial",
+                          tee_out="partial"),
+          }
+          MATRIX_ROWS = ("F13", "F20")
+          F_KEYS = ["rc", "out", "file", "stdout", "argv", "annot"]
+
+
+          def f_keys(name):
+              return F_KEYS + (["stderr"] if name in CONTROLS else [])
+
+
+          def f_cases(name, targets, times):
+              """The (target, duration) cases of an F row; targets/times are the workflow's matrix and dispatch options."""
+              spec = F_ROWS[name]
+              if spec["setup"] == "matrix":
+                  return [(t, ft) for t in targets for ft in times]
+              if spec["setup"] == "real5m":
+                  return [(targets[0], "5m")]
+              return [(TARGET, FUZZTIME)]
+
+
+          def f_want(name, target, fuzztime):
+              """The wanted values of one case of an F row, from the reviewed spec only (red196.py recomputes these)."""
+              spec = F_ROWS[name]
+              e = err_line(*spec["err"]) if spec["err"] else None
+              w = dict(rc=spec["rc"], out=spec["out"], file=spec["file"],
+                       stdout="Running %s for %s...\n%s%s" % (target, fuzztime, spec["tee_out"], ("\n" + e + "\n") if e else ""),
+                       argv=[["test", "-fuzz=%s" % target, "-fuzztime=%s" % fuzztime, "./tg/"]], annot=0)
+              if name in CONTROLS:
+                  w["stderr"] = ""
+              return w
+
+
+          def runner_command(line):
+              """The workflow command name the runner reads from one log line, or None (actions/runner v2.338.2
+              ActionCommand.TryParseV2: TrimStart, then `::`, the command info up to the next `::`, the name up to the first
+              space)."""
+              m = line.lstrip()
+              if not m.startswith("::"):
+                  return None
+              end = m.find("::", 2)
+              if end < 0:
+                  return None
+              return m[2:end].split(" ", 1)[0]
+
+
+          def annotations(text):
+              # c3 post-cap (O-C3-02): every line the runner reads as an `error` command, also with leading space or properties.
+              return sum(1 for l in (text or "").splitlines() if runner_command(l) == "error")
+
+
+          def g_want(name, file):
+              target, fuzztime = G_SPEC[name]
+              e = None if name == "G1" else err_line(1, 0, 0)
+              return dict(rc=0 if name == "G1" else 1, out="" if name == "G1" else FLAG,
+                          stdout="Running %s for %s...\n" % (target, fuzztime) + (file or "") + (("\n" + e + "\n") if e else ""))
+          G_ROWS = ("G1", "G2", "G3")
+          ALL = list(F_ROWS) + list(G_ROWS)
+
+
+          def die(msg):
+              print("TOOL ERROR: " + msg)
+              sys.exit(2)
+
+
+          def sha_file(p):
+              try:
+                  return hashlib.sha256(open(p, "rb").read()).hexdigest()
+              except OSError as e:
+                  die("cannot read %s: %r" % (p, e))
+
+
+          def load_doc(path):
+              try:
+                  return yaml.safe_load(open(path, "rb"))
+              except Exception as e:  # noqa: BLE001
+                  die("cannot load %s: %r" % (path, e))
+
+
+          def extract(path):
+              doc = load_doc(path)
+              try:
+                  steps = [s for s in doc["jobs"]["fuzz"]["steps"] if isinstance(s, dict) and s.get("id") == "fuzz"]
+              except Exception as e:  # noqa: BLE001 - any shape error is a tool error
+                  die("cannot read the fuzz step from %s: %r" % (path, e))
+              if len(steps) != 1 or not isinstance(steps[0].get("run"), str):
+                  die("want exactly one step with id fuzz and a run string in job fuzz, found %d" % len(steps))
+              run = steps[0]["run"]
+              for e in (EXPR_T, EXPR_F):
+                  if run.count(e) != 2:
+                      die("the expression %s occurs %d times, want 2" % (e, run.count(e)))
+              if OPEN in run.replace(EXPR_T, "").replace(EXPR_F, ""):
+                  die("another expression is in the run text")
+              return run
+
+
+          def matrix(path):
+              doc = load_doc(path)
+              try:
+                  targets = list(doc["jobs"]["fuzz"]["strategy"]["matrix"]["fuzz-target"])
+                  on = doc[True] if True in doc else doc["on"]  # PyYAML (YAML 1.1) reads the key `on` as True
+                  times = list(on["workflow_dispatch"]["inputs"]["fuzztime"]["options"])
+              except Exception as e:  # noqa: BLE001
+                  die("cannot read the matrix or the duration options: %r" % (e,))
+              if not targets or not times or not all(isinstance(x, str) for x in targets + times):
+                  die("empty or non-string matrix targets or durations")
+              return targets, times
+
+
+          def render(run, target, fuzztime):
+              out = run.replace(EXPR_T, target).replace(EXPR_F, fuzztime)
+              if OPEN in out:
+                  die("an expression is left in the rendered script")
+              return out
+
+
+          def run_step(step, cwd, env):
+              p = subprocess.run(["bash", "-e", step], cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 timeout=900)
+              return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+
+
+          def read_or_none(p):
+              try:
+                  with open(p, "rb") as f:
+                      return f.read().decode("utf-8", "replace")
+              except FileNotFoundError:
+                  return None
+
+
+          def shq(s):
+              return "'" + s.replace("'", "'\\''") + "'"
+
+
+          def stub(path, body):
+              with open(path, "w") as f:
+                  f.write(body)
+              os.chmod(path, 0o755)
+
+
+          def f_once(name, spec, run, d, target, fuzztime):
+              """One child run of an F row in folder d. Returns (got, want)."""
+              os.makedirs(d)
+              work, bindir = os.path.join(d, "work"), os.path.join(d, "bin")
+              os.makedirs(work)
+              os.makedirs(bindir)
+              argv_file = os.path.join(d, "go-argv.jsonl")
+              stub(os.path.join(bindir, "go"),
+                   "#!/bin/bash\n"
+                   "python3 -I -c 'import json,sys; open(sys.argv[1], \"a\").write(json.dumps(sys.argv[2:]) + \"\\n\")' %s \"$@\"\n"
+                   "CRASH=%s\nREAL_CLEAN=%s\nCLEAN=%s\nLOWER=%s\nNOFUZZ=%s\n%s\n"
+                   % (shq(argv_file), shq(CRASH), shq(REAL_CLEAN), shq(CLEAN), shq(LOWER), shq(NOFUZZ), spec["go"]))
+              gh_out = os.path.join(d, "github_output")
+              open(gh_out, "w").close()
+              step = os.path.join(d, "step.sh")
+              with open(step, "w") as f:
+                  f.write(render(run, target, fuzztime))
+              s = spec["setup"]
+              if s == "ro_file":
+                  with open(os.path.join(work, "fuzz-output.txt"), "w") as f:
+                      f.write("OLD\n")
+                  os.chmod(os.path.join(work, "fuzz-output.txt"), 0o444)
+              elif s == "ro_dir":
+                  os.chmod(work, 0o555)
+              elif s == "grep2":
+                  stub(os.path.join(bindir, "grep"), "#!/bin/sh\nexit 2\n")
+              elif s == "grep3":
+                  stub(os.path.join(bindir, "grep"), "#!/bin/sh\nexit 3\n")
+              elif s == "tee7":
+                  stub(os.path.join(bindir, "tee"), "#!/bin/sh\n/usr/bin/tee \"$@\"\nexit 7\n")
+              elif s == "ro_output":
+                  os.chmod(gh_out, 0o444)
+              env = {"PATH": bindir + ":/usr/bin:/bin", "GITHUB_OUTPUT": gh_out, "HOME": os.environ.get("HOME", "/tmp"),
+                     "LC_ALL": "C", "FUZZTIME": fuzztime}
+              rc, out, errtxt = run_step(step, work, env)
+              if s == "ro_dir":
+                  os.chmod(work, 0o755)
+              argv = [json.loads(l) for l in (read_or_none(argv_file) or "").splitlines()]
+              # annot: `::error::` lines on stderr; the one annotation belongs on stdout only (O-T3-08)
+              got = dict(rc=rc, out=read_or_none(gh_out), file=read_or_none(os.path.join(work, "fuzz-output.txt")),
+                         stdout=out, stderr=errtxt, argv=argv, annot=annotations(errtxt))
+              return got, f_want(name, target, fuzztime)
+
+
+          def f_row(name, spec, run, d, wf):
+              keys = f_keys(name)
+              cases = f_cases(name, *matrix(wf))
+              if name in MATRIX_ROWS:
+                  gk = keys + (["stderr"] if "stderr" not in keys else [])
+                  gots, wants = {k: [] for k in gk}, {k: [] for k in keys}
+                  for i, (t, ft) in enumerate(cases):
+                      g, w = f_once(name, spec, run, os.path.join(d, "%02d" % i), t, ft)
+                      for k in gk:
+                          gots[k].append(g[k])
+                      for k in keys:
+                          wants[k].append(w[k])
+                  return gots, wants
+              g, w = f_once(name, spec, run, d, *cases[0])
+              return {k: g[k] for k in keys + (["stderr"] if "stderr" not in keys else [])}, {k: w[k] for k in keys}
+
+
+          G_SPEC = {"G1": ("FuzzUnmarshalTransactionPartner", "3s"), "G2": ("FuzzUnmarshalTransactionPartner", "60s"),
+                    "G3": ("FuzzRich", "1s")}
+
+
+          def g_checks(name, file):
+              """The checks that depend only on the go output text (red196.py recomputes these from the saved file)."""
+              file = file or ""
+              target = G_SPEC[name][0]
+              c = {}
+              if name == "G1":
+                  m = re.search(r"gathering baseline coverage: (\d+)/\1 completed, now fuzzing with \d+ workers\n(.*)", file, re.S)
+                  execs = [int(x) for x in re.findall(r"execs: (\d+) ", m.group(2))] if m else []
+                  c["fuzzing_started"] = m is not None
+                  c["execs_after_warmup"] = bool(execs) and max(execs) > int(m.group(1))
+                  c["pass_line"] = bool(re.search(r"^ok  \t%s\t" % re.escape(PKG), file, re.M))
+              elif name == "G2":
+                  c["marker"] = G2_MARKER in file
+                  c["failing_input_line"] = re.search(r"Failing input written to testdata/fuzz/%s/[0-9a-f]+" % target, file) \
+                      is not None
+              else:
+                  c["two_match_text"] = "-fuzz matches more than one fuzz test" in file
+              return c
+
+
+          def repo_identity(repo):
+              def g(*a):
+                  p = subprocess.run(["git", "-C", repo] + list(a), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                  if p.returncode != 0:
+                      die("--repo %s: git %s failed: %s" % (repo, " ".join(a), p.stderr.decode().strip()))
+                  return p.stdout.decode()
+              return g("rev-parse", "HEAD").strip(), g("status", "--porcelain")
+
+
+          def g_row(name, run, d, repo):
+              os.makedirs(d)
+              gh_out = os.path.join(d, "github_output")
+              open(gh_out, "w").close()
+              target, fuzztime = G_SPEC[name]
+              if name == "G2":
+                  src = os.path.join(repo, "tg", "fuzz_test.go")
+                  text = open(src).read()
+                  old = "\t\t// Must not panic\n\t\t_ = unmarshalTransactionPartner(json.RawMessage(data))\n"
+                  if text.count(old) != 1:
+                      die("G2: the fuzz body to patch occurs %d times in %s" % (text.count(old), src))
+                  with open(src, "w") as f:
+                      f.write(text.replace(old, '\t\tif len(data) > 200 {\n\t\t\tpanic("%s")\n\t\t}\n' % G2_MARKER + old))
+              outp = os.path.join(repo, "fuzz-output.txt")
+              if os.path.exists(outp):
+                  os.remove(outp)
+              step = os.path.join(d, "step.sh")
+              with open(step, "w") as f:
+                  f.write(render(run, target, fuzztime))
+              env = dict(os.environ)
+              env.update(GITHUB_OUTPUT=gh_out, GOCACHE=os.path.join(d, "gocache"), FUZZTIME=fuzztime)
+              rc, out, errtxt = run_step(step, repo, env)
+              file = read_or_none(outp)
+              if file is not None:
+                  shutil.copy(outp, os.path.join(d, "fuzz-output.txt"))
+              running = "Running %s for %s...\n" % (target, fuzztime)
+              checks = g_checks(name, file)
+              if name == "G1":
+                  e, want_rc, want_out = None, 0, ""
+              else:
+                  e, want_rc, want_out = err_line(1, 0, 0), 1, FLAG
+              failing_input = None
+              if name == "G2":
+                  m = re.search(r"Failing input written to (testdata/fuzz/%s/[0-9a-f]+)" % target, file or "")
+                  src_in = os.path.join(repo, "tg", m.group(1)) if m else None
+                  checks["failing_input_file"] = bool(src_in) and os.path.isfile(src_in) and os.path.getsize(src_in) > 0
+                  if checks["failing_input_file"]:
+                      failing_input = m.group(1)
+                      shutil.copy(src_in, os.path.join(d, "failing-input"))
+              got = dict(rc=rc, out=read_or_none(gh_out), file_present=file is not None, file=file, stdout=out, stderr=errtxt)
+              if name == "G2":
+                  got["failing_input"] = failing_input
+              want = g_want(name, file)
+              assert want == dict(rc=want_rc, out=want_out, stdout=running + (file or "") + (("\n" + e + "\n") if e else ""))
+              checks["rc"] = rc == want_rc
+              checks["out"] = got["out"] == want_out
+              checks["stdout"] = out == want["stdout"]
+              checks["file_present"] = file is not None
+              return got, want, checks
+
+
+          def main(argv):
+              args = list(argv)
+              if len(args) < 2 or args[0].startswith("--") or args[1].startswith("--"):
+                  die("usage: rows196.py WORKFLOW OUTDIR [--rows A,B] [--repo DIR]")
+              wf, outdir = os.path.abspath(args[0]), os.path.abspath(args[1])
+              rest = args[2:]
+              rows, repo = None, None
+              while rest:
+                  k = rest.pop(0)
+                  if k not in ("--rows", "--repo"):
+                      die("unknown argument %r" % k)
+                  if not rest or not rest[0] or rest[0].startswith("--"):
+                      die("%s needs a value" % k)
+                  v = rest.pop(0)
+                  if k == "--rows":
+                      rows = v.split(",")
+                  else:
+                      repo = os.path.abspath(v)
+              rows = rows or list(F_ROWS)
+              for r in rows:
+                  if r not in ALL:
+                      die("unknown row %r" % r)
+              if len(set(rows)) != len(rows):
+                  die("a row is named twice")
+              if "G2" in rows and rows[-1] != "G2":
+                  die("G2 edits --repo, so it must be the last row")
+              if any(r in G_ROWS for r in rows) and not repo:
+                  die("G rows need --repo")
+              if os.geteuid() == 0:
+                  die("running as root: the read-only rows would not hold")
+              if os.path.exists(outdir):
+                  die("OUTDIR exists: %s" % outdir)
+              wf_sha, tool_sha = sha_file(wf), sha_file(os.path.abspath(__file__))
+              run = extract(wf)
+              ident = repo_identity(repo) if any(r in G_ROWS for r in rows) else None
+              os.makedirs(os.path.join(outdir, "rows"))
+              lines, bad = [], 0
+              for r in rows:
+                  d = os.path.join(outdir, "runs", r)
+                  if r in F_ROWS:
+                      got, want = f_row(r, F_ROWS[r], run, d, wf)
+                      fields = {k: got[k] == want[k] for k in want}
+                      rec = dict(row=r, kind="F", got=got, want=want, fields=fields)
+                  else:
+                      got, want, fields = g_row(r, run, d, repo)
+                      rec = dict(row=r, kind="G", got=got, want=want, fields=fields, repo_head=ident[0], repo_status=ident[1])
+                  rec.update(workflow=wf, workflow_sha256=wf_sha, tool_sha256=tool_sha)
+                  ok = all(fields.values())
+                  bad += not ok
+                  with open(os.path.join(outdir, "rows", r + ".json"), "w") as f:
+                      json.dump(rec, f, indent=1, sort_keys=True)
+                  lines.append("ROW %s %s fail=[%s]" % (r, "PASS" if ok else "FAIL",
+                                                        ",".join(k for k, v in sorted(fields.items()) if not v)))
+              with open(os.path.join(outdir, "rows.txt"), "w") as f:
+                  f.write("workflow %s\nworkflow_sha256 %s\ntool_sha256 %s\n" % (wf, wf_sha, tool_sha)
+                          + ("repo_head %s\n" % ident[0] if ident else "") + "\n".join(lines) + "\n")
+              print("workflow_sha256 %s tool_sha256 %s" % (wf_sha, tool_sha))
+              print("\n".join(lines))
+              print("ROWS %s %d/%d" % ("PASS" if bad == 0 else "FAIL", len(rows) - bad, len(rows)))
+              return 0 if bad == 0 else 1
+
+
+          if __name__ == "__main__":
+              sys.exit(main(sys.argv[1:]))
+          ROWS196
+          test "$(sha256sum "$RUNNER_TEMP/tools/rows196.py" | cut -d' ' -f1)" = "$TOOL_SHA"
+          git show "$HEAD_SHA:.github/workflows/fuzz.yml" > "$RUNNER_TEMP/new.yml"
+          test "$(sha256sum "$RUNNER_TEMP/new.yml" | cut -d' ' -f1)" = "$NEW_BLOB_SHA"
+          test "$(git show "$BASE:.github/workflows/fuzz.yml" | sha256sum | cut -d' ' -f1)" = "$BASE_BLOB_SHA"
+          test "$NEW_BLOB_SHA" != "$BASE_BLOB_SHA"
+          git worktree add --detach "$RUNNER_TEMP/g" "$HEAD_SHA"
+          test "$(git -C "$RUNNER_TEMP/g" rev-parse HEAD)" = "$HEAD_SHA"
+          (cd "$RUNNER_TEMP/g" && go version) | tee "$RUNNER_TEMP/go-version.txt"
+          grep -q ' go1\.27\.4 ' "$RUNNER_TEMP/go-version.txt"
+          bash --version | head -1
+          grep --version | head -1
+          tee --version | head -1
+          python3 --version
+          python3 -I -c 'import yaml; print("pyyaml", yaml.__version__)'
+
+      - name: Run the rows on the new step
+        run: |
+          # B-196 rows step
+          set -euo pipefail
+          python3 -I -B "$RUNNER_TEMP/tools/rows196.py" "$RUNNER_TEMP/new.yml" "$RUNNER_TEMP/rows-f"
+          python3 -I -B "$RUNNER_TEMP/tools/rows196.py" "$RUNNER_TEMP/new.yml" "$RUNNER_TEMP/rows-g" --rows G1 --repo "$RUNNER_TEMP/g"
+          python3 -I -B - "$RUNNER_TEMP" <<'PY'
+          import os, sys
+          sys.path.insert(0, os.path.join(sys.argv[1], "tools"))
+          import rows196
+          f_ids = sorted(rows196.F_ROWS)
+          for sub, ids in (("rows-f", f_ids), ("rows-g", ["G1"])):
+              lines = open(os.path.join(sys.argv[1], sub, "rows.txt")).read().splitlines()
+              assert lines[1] == "workflow_sha256 " + os.environ["NEW_BLOB_SHA"], (sub, lines[1])
+              assert lines[2] == "tool_sha256 " + os.environ["TOOL_SHA"], (sub, lines[2])
+              rows = [l.split() for l in lines if l.startswith("ROW ")]
+              assert sorted(r[1] for r in rows) == sorted(ids), (sub, rows)
+              assert all(r[2] == "PASS" for r in rows), (sub, rows)
+          print("rows-f %d PASS, rows-g G1 PASS" % len(f_ids))
+          PY
+          printf 'B196-%s-PROOF-%s\n' ROWS PASS
+
+      - name: Render the new step for the native check
+        run: |
+          # B-196 render step
+          set -euo pipefail
+          python3 -I -B - "$RUNNER_TEMP" <<'PY'
+          import os, sys
+          sys.path.insert(0, os.path.join(sys.argv[1], "tools"))
+          import rows196
+          step = rows196.render(rows196.extract(os.path.join(sys.argv[1], "new.yml")), "FuzzX", "1s")
+          open(os.path.join(sys.argv[1], "a5", "step.sh"), "w").write(step)
+          PY
+          printf '#!/bin/bash\nexit 127\n' > "$RUNNER_TEMP/a5/bin/go"
+          chmod 755 "$RUNNER_TEMP/a5/bin/go"
+
+      - name: Run the new step with a failing go
+        id: a5
+        continue-on-error: true
+        run: cd "$RUNNER_TEMP/a5/work" && FUZZTIME=1s PATH="$RUNNER_TEMP/a5/bin:/usr/bin:/bin" bash -e "$RUNNER_TEMP/a5/step.sh"
+
+      - name: Watcher on the flag
+        if: steps.a5.outputs.fuzz_failed == 'true'
+        run: touch "$RUNNER_TEMP/a5-watcher-ran"
+
+      - name: Watcher on a wrong flag
+        if: steps.a5.outputs.fuzz_failed != 'true'
+        run: touch "$RUNNER_TEMP/a5-wrong-ran"
+
+      - name: Check the native result
+        if: always()
+        env:
+          OUTCOME: ${{ steps.a5.outcome }}
+          CONCLUSION: ${{ steps.a5.conclusion }}
+          FLAG: ${{ steps.a5.outputs.fuzz_failed }}
+        run: |
+          # B-196 check step
+          set -euo pipefail
+          echo "outcome=$OUTCOME conclusion=$CONCLUSION flag=$FLAG"
+          test -f "$RUNNER_TEMP/a5-watcher-ran"
+          test ! -e "$RUNNER_TEMP/a5-wrong-ran"
+          test "$FLAG" = true
+          test "$OUTCOME" = failure
+          test "$CONCLUSION" = success
+          printf 'B196-%s-PROOF-%s\n' A5 PASS

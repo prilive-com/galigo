@@ -62,11 +62,22 @@ jobs:
         id: fuzz
         run: |
           echo "Running ${{ matrix.fuzz-target }} for ${{ env.FUZZTIME }}..."
+          # The step runs as `bash -e` with no pipefail. Turn -e off, so the exit
+          # codes of go test, tee and grep can be read below.
+          set +e
           go test -fuzz=${{ matrix.fuzz-target }} -fuzztime=${{ env.FUZZTIME }} ./tg/ 2>&1 | tee fuzz-output.txt
-          
-          # Check for failures
-          if grep -q "FAIL" fuzz-output.txt; then
+          pipe_status=("${PIPESTATUS[@]}")
+          grep -q "FAIL" fuzz-output.txt
+          grep_status=$?
+
+          # The run failed if go test or tee failed, if the output has FAIL
+          # (grep exit 0), or if grep could not read the output (grep exit 2).
+          if [ "${pipe_status[0]}" -ne 0 ] || [ "${pipe_status[1]}" -ne 0 ] || [ "$grep_status" -ne 1 ]; then
             echo "fuzz_failed=true" >> "$GITHUB_OUTPUT"
+            # The go output may not end with a newline; the error must start a line.
+            echo
+            echo "::error::Fuzz run failed: go test exit ${pipe_status[0]}, tee exit ${pipe_status[1]}, grep FAIL exit $grep_status"
+            exit 1
           fi
         continue-on-error: true
 

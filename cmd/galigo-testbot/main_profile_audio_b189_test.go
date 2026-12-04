@@ -107,9 +107,14 @@ func b189Clockless(t *testing.T, saved []byte) string {
 }
 
 // b189Run runs S39 and S40 against a mock server that answers with the planted set (checks 1 and 2); it returns the
-// saved report, its clock-free form, the two evidence objects and the log.
-func b189Run(t *testing.T, set string) (saved []byte, clockless string, evs []json.RawMessage, log string) {
+// saved report, its clock-free form, the two evidence objects, the log, and what reached the default logger during the
+// run (O-C2-09; no test of this package runs in parallel, so the swap is safe).
+func b189Run(t *testing.T, set string) (saved []byte, clockless string, evs []json.RawMessage, log, defLog string) {
 	t.Helper()
+	var defBuf bytes.Buffer
+	oldDefault := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&defBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(oldDefault) })
 	server := testutil.NewMockServer(t)
 	server.On(b124Path("getUserProfileAudios"), func(w http.ResponseWriter, _ *http.Request) {
 		testutil.ReplyOK(w, map[string]any{"total_count": 3, "audios": []any{b189AudioJSON(set)}})
@@ -170,7 +175,7 @@ func b189Run(t *testing.T, set string) (saved []byte, clockless string, evs []js
 			}
 		}
 	}
-	return saved, b189Clockless(t, saved), evs, logBuf.String()
+	return saved, b189Clockless(t, saved), evs, logBuf.String(), defBuf.String()
 }
 
 func TestB189_R8_WholeRun(t *testing.T) {
@@ -179,7 +184,7 @@ func TestB189_R8_WholeRun(t *testing.T) {
 	}
 	var runs []run
 	for _, set := range []string{"Alpha", "Bravo"} {
-		saved, clockless, evs, log := b189Run(t, set)
+		saved, clockless, evs, log, defLog := b189Run(t, set)
 		// 3: the exact evidence objects.
 		assert.JSONEq(t, `{"user":"first_admin","total_count":3,"audio_count":1,"has_first_audio_title":true}`,
 			string(evs[0]), "[b189:r8-s39-evidence] set %s", set)
@@ -199,6 +204,8 @@ func TestB189_R8_WholeRun(t *testing.T) {
 		}
 		assert.NotRegexp(t, b189Number, clockless, "[b189:r8-number-report] a planted profile audio value is printed, set %s", set)
 		assert.NotRegexp(t, b189Number, log, "[b189:r8-number-log] a planted profile audio value is printed, set %s", set)
+		// 4d: nothing at all reaches the default logger (O-C2-09).
+		assert.Empty(t, defLog, "[b189:r8-default-log] the run writes to the default logger, set %s", set)
 		runs = append(runs, run{clockless, log})
 	}
 	// 5: A and B differ only in the clock fields and the measured times.

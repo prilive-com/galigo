@@ -138,9 +138,10 @@ func TestB189_S39(t *testing.T) {
 		s39(t, want(2, 2, false), 2, first, b189Audio("Bravo"))
 	})
 
-	// R6, R6b: no audio, today's map with no boolean key; the server's total is kept when the list is empty.
+	// R6, R6b: no audio, today's map with no boolean key; the server's total is kept when the list is empty. R6 has a
+	// nil list; R6b a non-nil empty list, as a decoded `"audios": []` gives (O-C1-03).
 	t.Run("no_audio", func(t *testing.T) { s39(t, want(0, 0, nil), 0) })
-	t.Run("empty_list_total", func(t *testing.T) { s39(t, want(3, 0, nil), 3) })
+	t.Run("empty_list_total", func(t *testing.T) { s39(t, want(3, 0, nil), 3, []tg.Audio{}...) })
 
 	// R9: no first admin: the step skips before any request (O-T2-08).
 	t.Run("no_admin", func(t *testing.T) {

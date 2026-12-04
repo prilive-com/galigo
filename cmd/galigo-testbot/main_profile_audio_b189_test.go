@@ -21,6 +21,7 @@ import (
 	"github.com/prilive-com/galigo/cmd/galigo-testbot/evidence"
 	"github.com/prilive-com/galigo/cmd/galigo-testbot/suites"
 	"github.com/prilive-com/galigo/internal/testutil"
+	"github.com/prilive-com/galigo/sender"
 )
 
 // B-189 (TEST-PLAN rows R8, R8b): S39 and S40 through runScenarios, the real Runner and sender on the mock server,
@@ -124,7 +125,8 @@ func b189Run(t *testing.T, set string) (saved []byte, clockless string, evs []js
 
 	var logBuf bytes.Buffer
 	logger := b189Logger(&logBuf)
-	adapter := engine.NewSenderAdapter(testutil.NewTestClient(t, server.BaseURL()))
+	// The sender gets the same logger, as main.go does (O-C1-01).
+	adapter := engine.NewSenderAdapter(testutil.NewTestClient(t, server.BaseURL(), sender.WithLogger(logger)))
 	rt := engine.NewRuntime(adapter, b189Admin, b189Admin) // a private test chat equals its admin (E-0181)
 	runner := engine.NewRunner(rt, engine.RunnerConfig{MaxMessages: 100}, logger)
 	report := evidence.NewReport()

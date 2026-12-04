@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stdlog "log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -108,13 +109,15 @@ func b189Clockless(t *testing.T, saved []byte) string {
 
 // b189Run runs S39 and S40 against a mock server that answers with the planted set (checks 1 and 2); it returns the
 // saved report, its clock-free form, the two evidence objects, the log, and what reached the default logger during the
-// run (O-C2-09; no test of this package runs in parallel, so the swap is safe).
+// run (O-C2-09; no test of this package runs in parallel, so the swap is safe). slog.SetDefault also points the std
+// log package at the new handler with flags 0, and restoring the original default does not undo that, so the cleanup
+// restores the std log writer and flags too (A-C3-01).
 func b189Run(t *testing.T, set string) (saved []byte, clockless string, evs []json.RawMessage, log, defLog string) {
 	t.Helper()
 	var defBuf bytes.Buffer
-	oldDefault := slog.Default()
+	oldDefault, oldW, oldF := slog.Default(), stdlog.Writer(), stdlog.Flags()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&defBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(oldDefault) })
+	t.Cleanup(func() { slog.SetDefault(oldDefault); stdlog.SetOutput(oldW); stdlog.SetFlags(oldF) })
 	server := testutil.NewMockServer(t)
 	server.On(b124Path("getUserProfileAudios"), func(w http.ResponseWriter, _ *http.Request) {
 		testutil.ReplyOK(w, map[string]any{"total_count": 3, "audios": []any{b189AudioJSON(set)}})

@@ -29,12 +29,9 @@ func (s *GetUserProfileAudiosStep) Execute(ctx context.Context, rt *Runtime) (*S
 		"audio_count": len(audios.Audios),
 	}
 
-	// Log first audio details if present
+	// The profile audio is the admin's personal data (B-189): only whether the first one has a title.
 	if len(audios.Audios) > 0 {
-		evidence["first_audio_duration"] = audios.Audios[0].Duration
-		if audios.Audios[0].Title != "" {
-			evidence["first_audio_title"] = audios.Audios[0].Title
-		}
+		evidence["has_first_audio_title"] = audios.Audios[0].Title != ""
 	}
 
 	return &StepResult{
@@ -59,13 +56,8 @@ func (s *VerifyChatInfo94Step) Execute(ctx context.Context, rt *Runtime) (*StepR
 		"chat_type": chat.Type,
 	}
 
-	// Log 9.4 fields if present (all optional, may be nil)
-	if chat.FirstProfileAudio != nil {
-		evidence["first_profile_audio_duration"] = chat.FirstProfileAudio.Duration
-		evidence["has_first_profile_audio"] = true
-	} else {
-		evidence["has_first_profile_audio"] = false
-	}
+	// first_profile_audio is the user's personal data in a private chat (B-189): only whether it is set.
+	evidence["has_first_profile_audio"] = chat.FirstProfileAudio != nil
 
 	if chat.UniqueGiftColors != nil {
 		evidence["has_unique_gift_colors"] = true

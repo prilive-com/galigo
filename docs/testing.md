@@ -845,8 +845,8 @@ S31-S32 require admin with `can_change_info` / `can_restrict_members` permission
 | Scenario | Methods | Description |
 |----------|---------|-------------|
 | S38-StyledButtons | sendMessage | Button styling with `style` (danger/success/primary) and `icon_custom_emoji_id` fields |
-| S39-ProfileAudios | getUserProfileAudios | Get user profile audio intro (9.4 method) |
-| S40-ChatInfo94 | getChat | Verify 9.4 ChatFullInfo fields (first_profile_audio, unique_gift_colors, paid_message_star_count) |
+| S39-ProfileAudios | getUserProfileAudios | Get the first admin's profile audios (9.4 method). The evidence holds `user` (`first_admin`), `total_count`, `audio_count` and, when there is an audio, `has_first_audio_title`; it holds no title or duration (B-189). An error is reported as before (B-189 does not change error text) |
+| S40-ChatInfo94 | getChat | Verify 9.4 ChatFullInfo fields (first_profile_audio, unique_gift_colors, paid_message_star_count). The evidence holds `has_first_profile_audio` (whether a first profile audio is set; no title or duration, B-189), `has_unique_gift_colors` with the two main colors when present, and `paid_message_star_count`. An error is reported as before (B-189 does not change error text) |
 | S42-VideoQualities | sendVideo | Verify Video.Qualities field deserialization |
 
 Note: S41 (setMyProfilePhoto/removeMyProfilePhoto) is excluded from automated tests as it's destructive.

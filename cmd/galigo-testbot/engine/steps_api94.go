@@ -59,16 +59,9 @@ func (s *VerifyChatInfo94Step) Execute(ctx context.Context, rt *Runtime) (*StepR
 	// first_profile_audio is the user's personal data in a private chat (B-189): only whether it is set.
 	evidence["has_first_profile_audio"] = chat.FirstProfileAudio != nil
 
-	if chat.UniqueGiftColors != nil {
-		evidence["has_unique_gift_colors"] = true
-		evidence["unique_gift_colors_light_main"] = chat.UniqueGiftColors.LightThemeMainColor
-		evidence["unique_gift_colors_dark_main"] = chat.UniqueGiftColors.DarkThemeMainColor
-	} else {
-		evidence["has_unique_gift_colors"] = false
-	}
-
-	// paid_message_star_count (0 means not set or free)
-	evidence["paid_message_star_count"] = chat.PaidMessageStarCount
+	// The gift colors and the star count describe the user in a private chat (B-204): only whether they are set.
+	evidence["has_unique_gift_colors"] = chat.UniqueGiftColors != nil
+	evidence["has_paid_message_star_count"] = chat.PaidMessageStarCount != 0
 
 	return &StepResult{
 		Method:   "getChat",

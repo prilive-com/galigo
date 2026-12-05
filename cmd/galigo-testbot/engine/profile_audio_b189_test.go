@@ -156,8 +156,7 @@ func TestB189_S39(t *testing.T) {
 func TestB189_S40(t *testing.T) {
 	want := func(has bool) map[string]any {
 		return map[string]any{"chat_id": "private", "chat_type": "private", "has_first_profile_audio": has,
-			"has_unique_gift_colors": true, "unique_gift_colors_light_main": 0x123456,
-			"unique_gift_colors_dark_main": 0x654321, "paid_message_star_count": 77}
+			"has_unique_gift_colors": true, "has_paid_message_star_count": true}
 	}
 	s40 := func(t *testing.T, w map[string]any, audio *tg.Audio, colors *tg.UniqueGiftColors, stars int) [2]string {
 		t.Helper()
@@ -184,7 +183,7 @@ func TestB189_S40(t *testing.T) {
 	// and a star count of 0 (O-T2-09, O-T3-09).
 	t.Run("minimal_audio", func(t *testing.T) {
 		w := map[string]any{"chat_id": "private", "chat_type": "private", "has_first_profile_audio": true,
-			"has_unique_gift_colors": false, "paid_message_star_count": 0}
+			"has_unique_gift_colors": false, "has_paid_message_star_count": false}
 		s40(t, w, &tg.Audio{FileID: "B189FileIdAlpha", FileUniqueID: "B189UniqAlpha"}, nil, 0)
 	})
 }

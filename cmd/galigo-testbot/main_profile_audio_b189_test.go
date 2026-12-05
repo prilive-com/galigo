@@ -192,8 +192,7 @@ func TestB189_R8_WholeRun(t *testing.T) {
 		assert.JSONEq(t, `{"user":"first_admin","total_count":3,"audio_count":1,"has_first_audio_title":true}`,
 			string(evs[0]), "[b189:r8-s39-evidence] set %s", set)
 		assert.JSONEq(t, `{"chat_id":"private","chat_type":"private","has_first_profile_audio":true,`+
-			`"has_unique_gift_colors":true,"unique_gift_colors_light_main":1193046,"unique_gift_colors_dark_main":6636321,`+
-			`"paid_message_star_count":77}`, string(evs[1]), "[b189:r8-s40-evidence] set %s", set)
+			`"has_unique_gift_colors":true,"has_paid_message_star_count":true}`, string(evs[1]), "[b189:r8-s40-evidence] set %s", set)
 		// 4a: the checked buffer is the run's log (O-T2-10).
 		for _, line := range []string{`msg="running scenario" name=S39-ProfileAudios`, `msg="running scenario" name=S40-ChatInfo94`} {
 			assert.Contains(t, log, line, "[b189:r8-log-lines] set %s", set)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/prilive-com/galigo/tg"
@@ -21,6 +22,7 @@ type Runner struct {
 	retryOn429    bool
 	max429Retries int
 	logger        *slog.Logger
+	userIDs       []int64 // configured private ids, copied in NewRunner (B-188)
 }
 
 // RunnerConfig holds runner configuration.
@@ -30,6 +32,10 @@ type RunnerConfig struct {
 	MaxMessages   int
 	RetryOn429    bool
 	Max429Retries int
+	// UserIDs are the configured private ids (admins, a private test chat). The runner prints "private" in place of
+	// each of them, and of the runtime's chat, admin and test user ids, in the error and evidence text it stores and
+	// logs (B-188).
+	UserIDs []int64
 }
 
 // NewRunner creates a new scenario runner.
@@ -42,7 +48,21 @@ func NewRunner(rt *Runtime, cfg RunnerConfig, logger *slog.Logger) *Runner {
 		retryOn429:    cfg.RetryOn429,
 		max429Retries: cfg.Max429Retries,
 		logger:        logger,
+		userIDs:       slices.Clone(cfg.UserIDs),
 	}
+}
+
+// redactText prints "private" in place of each configured id and of the runtime's chat, admin and test user ids,
+// read at the call (B-188).
+func (r *Runner) redactText(s string) string {
+	return redactIDs(s, r.privateIDs())
+}
+
+func (r *Runner) privateIDs() []int64 {
+	rt := r.runtime
+	ids := make([]int64, 0, len(r.userIDs)+3)
+	ids = append(ids, r.userIDs...)
+	return append(ids, rt.ChatID, rt.AdminUserID, rt.TestUserID)
 }
 
 // Run executes a scenario and returns the result.
@@ -106,13 +126,13 @@ func (r *Runner) Run(ctx context.Context, scenario Scenario) *ScenarioResult {
 			if IsSkip(err) {
 				result.Success = true
 				result.Skipped = true
-				result.SkipReason = err.Error()
-				r.logger.Info("scenario skipped", "step", step.Name(), "reason", err.Error())
+				result.SkipReason = r.redactText(err.Error())
+				r.logger.Info("scenario skipped", "step", step.Name(), "reason", result.SkipReason)
 				stopped = true
 				break
 			}
 			result.Success = false
-			result.Error = fmt.Sprintf("step %q failed: %v", step.Name(), err)
+			result.Error = r.redactText(fmt.Sprintf("step %q failed: %v", step.Name(), err))
 			stopped = true
 			break
 		}
@@ -161,7 +181,8 @@ func (r *Runner) cleanupAfterStop(parent context.Context, result *ScenarioResult
 	}
 
 	start := time.Now()
-	ev, failed := deleteTracked(context.WithoutCancel(parent), rt, true)
+	raw, failed := deleteTracked(context.WithoutCancel(parent), rt, true)
+	ev := redactEvidence(raw, r.privateIDs())
 	step := StepResult{
 		StepName: "cleanup after stop",
 		Method:   "deleteMessage",
@@ -170,7 +191,7 @@ func (r *Runner) cleanupAfterStop(parent context.Context, result *ScenarioResult
 		Evidence: ev,
 	}
 	if len(failed) > 0 {
-		step.Error = errors.Join(failed...).Error()
+		step.Error = r.redactText(errors.Join(failed...).Error())
 		result.Success = false
 		if result.Error != "" {
 			result.Error += "; "
@@ -248,13 +269,15 @@ func (r *Runner) runStep(ctx context.Context, step Step) (*StepResult, error) {
 	}
 
 	stepResult.Duration = time.Since(start)
+	stepResult.Evidence = redactEvidence(stepResult.Evidence, r.privateIDs())
 	// The budget counts every message the step reports, also when the step then fails: it was sent (B-65 65a).
 	r.messageCount += len(stepResult.MessageIDs) + len(stepResult.EphemeralMessageIDs)
 
 	if err != nil {
 		stepResult.Success = false
-		stepResult.Error = err.Error()
-		r.logger.Error("step failed", "step", step.Name(), "error", err, "duration", stepResult.Duration)
+		stepResult.Error = r.redactText(err.Error())
+		r.logger.Error("step failed", "step", step.Name(), "error", r.redactText(fmt.Sprintf("%+v", err)),
+			"duration", stepResult.Duration)
 		return stepResult, err
 	}
 

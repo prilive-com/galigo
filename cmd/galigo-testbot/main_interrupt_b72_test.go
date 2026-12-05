@@ -450,8 +450,9 @@ func TestB72_InterruptSeam(t *testing.T) {
 		calls map[string]bool // the package-level functions, values and types it refers to
 	}{
 		{"runSuiteCommand", false, map[string]bool{"isInteractiveSuite": true, "runInteractiveSuite": true,
-			"suiteScenarios": true, "interruptContext": true, "runScenarios": true, "availableSuites": true}},
-		{"runInteractiveSuite", true, map[string]bool{"interruptContext": true, "runScenarios": true}},
+			"suiteScenarios": true, "interruptContext": true, "runScenarios": true, "availableSuites": true,
+			"privateIDs": true}},
+		{"runInteractiveSuite", true, map[string]bool{"interruptContext": true, "privateIDs": true, "runScenarios": true}},
 	} {
 		t.Run(c.fn, func(t *testing.T) {
 			fd := funcs[c.fn]

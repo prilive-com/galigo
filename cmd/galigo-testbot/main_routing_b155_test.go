@@ -257,14 +257,14 @@ func TestB155_RunRouting(t *testing.T) {
 			`*ast.IfStmt: isInteractiveSuite(suite)`,
 			`*ast.AssignStmt: suiteScenarios(suite)`,
 			`*ast.ExprStmt: sendMessage(ctx, adapter, chatID, "Unknown suite: "+suite)`,
-		}, []string{"availableSuites", "isInteractiveSuite", "sendMessage", "suiteScenarios"},
+		}, []string{"availableSuites", "isInteractiveSuite", "privateIDs", "sendMessage", "suiteScenarios"},
 			[]string{"engine", "evidence", "fmt", "suites", "tg"}},
 		{"runSuiteCommand", "suite", []string{
 			`*ast.IfStmt: isInteractiveSuite(suite)`,
 			`*ast.AssignStmt: suiteScenarios(suite)`,
 			`*ast.ExprStmt: logger.Error("unknown suite", "suite", suite)`,
-		}, []string{"availableSuites", "interruptContext", "isInteractiveSuite", "runInteractiveSuite", "runScenarios",
-			"suiteScenarios"}, []string{"engine", "evidence", "fmt", "os"}},
+		}, []string{"availableSuites", "interruptContext", "isInteractiveSuite", "privateIDs", "runInteractiveSuite",
+			"runScenarios", "suiteScenarios"}, []string{"engine", "evidence", "fmt", "os"}},
 		{"handleCommand", "args", []string{
 			`*ast.ExprStmt: handleRun(ctx, cfg, senderClient, adapter, logger, chatID, args, updates)`,
 		}, []string{"handleHelp", "handleRun", "handleStatus", "sendMessage"}, []string{}},

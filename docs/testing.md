@@ -845,8 +845,8 @@ S31-S32 require admin with `can_change_info` / `can_restrict_members` permission
 | Scenario | Methods | Description |
 |----------|---------|-------------|
 | S38-StyledButtons | sendMessage | Button styling with `style` (danger/success/primary) and `icon_custom_emoji_id` fields |
-| S39-ProfileAudios | getUserProfileAudios | Get the first admin's profile audios (9.4 method). The evidence holds `user` (`first_admin`), `total_count`, `audio_count` and, when there is an audio, `has_first_audio_title`; it holds no title or duration (B-189). An error is reported as before (B-189 does not change error text) |
-| S40-ChatInfo94 | getChat | Verify 9.4 ChatFullInfo fields (first_profile_audio, unique_gift_colors, paid_message_star_count). The evidence holds `chat_id` (`private` for a private chat, B-124), `chat_type`, `has_first_profile_audio` (whether a first profile audio is set; no title or duration, B-189), `has_unique_gift_colors` (whether unique gift colors are set) and `has_paid_message_star_count` (whether the decoded star count is not 0); no color or star count value is kept (B-204). An error is reported as before (B-189 does not change error text) |
+| S39-ProfileAudios | getUserProfileAudios | Get the first admin's profile audios (9.4 method). The evidence holds `user` (`first_admin`), `total_count`, `audio_count` and, when there is an audio, `has_first_audio_title`; it holds no title or duration (B-189). An error is reported as before, except that a configured admin id or a private test chat id in its text prints `private` (B-188) |
+| S40-ChatInfo94 | getChat | Verify 9.4 ChatFullInfo fields (first_profile_audio, unique_gift_colors, paid_message_star_count). The evidence holds `chat_id` (`private` for a private chat, B-124), `chat_type`, `has_first_profile_audio` (whether a first profile audio is set; no title or duration, B-189), `has_unique_gift_colors` (whether unique gift colors are set) and `has_paid_message_star_count` (whether the decoded star count is not 0); no color or star count value is kept (B-204). An error is reported as before, except that a configured admin id or a private test chat id in its text prints `private` (B-188) |
 | S42-VideoQualities | sendVideo | Verify Video.Qualities field deserialization |
 
 Note: S41 (setMyProfilePhoto/removeMyProfilePhoto) is excluded from automated tests as it's destructive.
@@ -1019,6 +1019,8 @@ Each test run generates a JSON report in `var/reports/`:
   ]
 }
 ```
+
+The report, the summary, the `/run` reply and the testbot log print `private` in place of a user id: each configured admin id (`TESTBOT_ADMINS`), the test chat id (`TESTBOT_CHAT_ID`) when it is positive, and the run's own chat, admin and test user ids, wherever one appears as a whole ASCII number in an error, a skip reason or a string of the step evidence (B-188). A step still gets the original error, so a step that checks the server's text is not changed. A different number that equals such an id prints `private` too. In the `getUserGifts` error (S80) the first admin id already reads `[user]` (B-145); that earlier scrub matches a part of a number, so the whole-number rule holds for the text after it.
 
 ### Testbot Architecture
 

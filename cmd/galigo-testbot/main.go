@@ -38,7 +38,7 @@ func main() {
 	if os.Getenv("TESTBOT_LOG_LEVEL") == "debug" {
 		logLevel = slog.LevelDebug
 	}
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
+	logger := engine.NewLogger(os.Stdout, logLevel, nil)
 
 	// Handle --status flag early (doesn't need config)
 	if *showStatus {
@@ -52,6 +52,8 @@ func main() {
 		logger.Error("failed to load config", "error", err)
 		os.Exit(1)
 	}
+	// From here on the log prints "private" in place of a configured admin or test chat id (B-188).
+	logger = engine.NewLogger(os.Stdout, logLevel, privateIDs(cfg))
 
 	logStart(logger, cfg)
 
@@ -74,6 +76,14 @@ func main() {
 
 	// Interactive mode - listen for commands
 	runInteractive(cfg, senderClient, logger)
+}
+
+// privateIDs returns the configured ids that the testbot never prints: every admin and the test chat (B-188). A new
+// slice, so the caller may change it.
+func privateIDs(cfg *config.Config) []int64 {
+	ids := make([]int64, 0, len(cfg.Admins)+1)
+	ids = append(ids, cfg.Admins...)
+	return append(ids, cfg.ChatID)
 }
 
 func showCoverageStatus(logger *slog.Logger) {
@@ -316,6 +326,7 @@ func runSuiteCommand(cfg *config.Config, senderClient *sender.Client, logger *sl
 		MaxMessages:   cfg.MaxMessagesPerRun,
 		RetryOn429:    cfg.RetryOn429,
 		Max429Retries: cfg.Max429Retries,
+		UserIDs:       privateIDs(cfg),
 	}, logger)
 
 	// Interactive (opt-in, excluded from "all")
@@ -424,6 +435,7 @@ func runInteractiveSuite(cfg *config.Config, senderClient *sender.Client, logger
 		MaxMessages:   cfg.MaxMessagesPerRun,
 		RetryOn429:    cfg.RetryOn429,
 		Max429Retries: cfg.Max429Retries,
+		UserIDs:       privateIDs(cfg),
 	}, logger)
 
 	// Forward callback queries from polling to the runtime channel
@@ -592,6 +604,7 @@ func handleRun(ctx context.Context, cfg *config.Config, senderClient *sender.Cli
 		MaxMessages:   cfg.MaxMessagesPerRun,
 		RetryOn429:    cfg.RetryOn429,
 		Max429Retries: cfg.Max429Retries,
+		UserIDs:       privateIDs(cfg),
 	}, logger)
 
 	var scenarios []engine.Scenario

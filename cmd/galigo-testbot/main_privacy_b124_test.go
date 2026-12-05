@@ -232,7 +232,7 @@ func TestB124_R16_WholeRun(t *testing.T) {
 		{"forwardMessage", `{"original_message_id":7,"forwarded_message_id":8,"to_chat_id":"private"}`, "", true}, // S4
 		{"getChat", `{"chat_id":"private","type":"private","title":""}`, "", true},                                // S7
 		{"getChat", `{"chat_id":"private","chat_type":"private","has_first_profile_audio":false,` + // S7
-			`"has_unique_gift_colors":false,"paid_message_star_count":0}`, "", true},
+			`"has_unique_gift_colors":false,"has_paid_message_star_count":false}`, "", true},
 		{"getUserProfilePhotos", `{"user":"first_admin","total_count":0,"photo_count":0}`, "", true},         // S8
 		{"getUserProfileAudios", `{"user":"first_admin","total_count":0,"audio_count":0}`, "", true},         // S9
 		{"sendMessageDraft", `{"chat_id":"private","draft_id":100}`, "", true},                               // S6

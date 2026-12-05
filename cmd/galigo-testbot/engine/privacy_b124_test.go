@@ -332,7 +332,6 @@ func TestB124_R8_EmptyDraft(t *testing.T) {
 
 // R9: S7, getChat evidence of both steps.
 func TestB124_R9_GetChat(t *testing.T) {
-	stars := (&tg.ChatFullInfo{}).PaidMessageStarCount
 	run := func(t *testing.T, step Step, chat int64) map[string]any {
 		f := &fakeB124{}
 		rt := b124RT(f, chat, b124A)
@@ -355,7 +354,7 @@ func TestB124_R9_GetChat(t *testing.T) {
 	})
 	want94 := func(chat any, typ string) map[string]any {
 		return map[string]any{"chat_id": chat, "chat_type": typ, "has_first_profile_audio": false,
-			"has_unique_gift_colors": false, "paid_message_star_count": stars}
+			"has_unique_gift_colors": false, "has_paid_message_star_count": false}
 	}
 	t.Run("VerifyChatInfo94Step", func(t *testing.T) {
 		a, b := run(t, &VerifyChatInfo94Step{}, b124A), run(t, &VerifyChatInfo94Step{}, b124B)

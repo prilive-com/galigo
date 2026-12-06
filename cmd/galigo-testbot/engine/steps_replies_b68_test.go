@@ -295,6 +295,8 @@ func TestB68_Quote(t *testing.T) {
 			if assert.NotNil(t, res, tag+"result") {
 				assert.Equal(t, []int{b68Reply}, res.MessageIDs, tag+"message_ids")
 				b68NoIDs(t, tag+"evidence_ids", fmt.Sprint(res.Evidence), append(b68IDs, b68Bot+1, b68Bot-1))
+				// A failed check adds no evidence: the live checker reads it as the checks passed (A-C3-01).
+				assert.Nil(t, res.Evidence, tag+"no_evidence")
 			}
 			assert.Same(t, src, rt.LastMessage, tag+"last_message")
 		})
@@ -474,6 +476,8 @@ func TestB68_External(t *testing.T) {
 			if assert.NotNil(t, res, tag+"result") {
 				assert.Equal(t, []int{b68Reply}, res.MessageIDs, tag+"message_ids")
 				b68NoIDs(t, tag+"evidence_ids", fmt.Sprint(res.Evidence), append(b68IDs, b68Bot+1, b68Bot-1))
+				// A failed check adds no evidence: the live checker reads it as the checks passed (A-C3-01).
+				assert.Nil(t, res.Evidence, tag+"no_evidence")
 			}
 			assert.Same(t, src, rt.LastMessage, tag+"last_message")
 		})

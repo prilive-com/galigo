@@ -242,7 +242,8 @@ func (s *DeleteLastMessageStep) Execute(ctx context.Context, rt *Runtime) (*Step
 // ForwardMessageStep forwards rt.LastMessage from the run's chat to ToChatID (0 = the run's chat). With CheckOrigin
 // (B-68) a channel source skips before the forward, and after the forward is tracked the step checks that its
 // forward_origin is the source's user origin (type "user", the source's sender and date); a failed check returns the
-// result with the error, and the evidence gains origin_type. It never sets rt.LastMessage.
+// result with the error and no origin_type, and a passed check adds origin_type to the evidence. It never sets
+// rt.LastMessage.
 type ForwardMessageStep struct {
 	ToChatID    int64 // If 0, uses rt.ChatID
 	CheckOrigin bool

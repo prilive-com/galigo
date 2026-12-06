@@ -440,6 +440,13 @@ func (c *PollingClient) pollLoop(ctx context.Context) {
 
 		updates, err := c.fetchUpdates(ctx)
 		if err != nil {
+			select {
+			case <-ctx.Done():
+				// The context has ended (it may have ended the request): not a fetch error. The select at the top of
+				// the loop logs why the loop stopped.
+				continue
+			default:
+			}
 			errCount := c.consecutiveErrors.Add(1)
 			backoff := c.calculateBackoff(errCount)
 			c.logger.Error("fetch updates failed",
@@ -453,14 +460,13 @@ func (c *PollingClient) pollLoop(ctx context.Context) {
 				return
 			}
 
+			// A stop during the wait goes back to the select at the top of the loop, which logs why the loop stopped.
 			select {
 			case <-ctx.Done():
-				return
 			case <-c.stopCh:
-				return
 			case <-time.After(backoff):
-				continue
 			}
+			continue
 		}
 
 		c.consecutiveErrors.Store(0)

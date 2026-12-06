@@ -134,10 +134,12 @@ func TestB123_Album(t *testing.T) {
 			f := newB123Fake()
 			f.group = c.reply
 			rt := b123Runtime(f)
+			rt.TrackMessage(b30Chat, 7) // a message an earlier step left tracked (G-C1-01)
 			res, err := b123Album().Execute(context.Background(), rt)
 			require.Error(t, err, "[b123:"+c.row+":fixture] error")
 			assert.EqualError(t, err, c.err, tag+"error")
-			assert.Equal(t, b123Tracked(c.ids...), append([]CreatedMessage{}, rt.CreatedMessages...), tag+"tracked")
+			assert.Equal(t, b123Tracked(append([]int{7}, c.ids...)...), append([]CreatedMessage{}, rt.CreatedMessages...),
+				tag+"tracked")
 			assert.Same(t, c.reply[len(c.reply)-1], rt.LastMessage, tag+"last")
 			require.NotNil(t, res, tag+"result")
 			assert.Equal(t, c.ids, res.MessageIDs, tag+"message_ids")
@@ -180,6 +182,7 @@ func TestB123_Album(t *testing.T) {
 		f := newB123Fake()
 		f.group = []*tg.Message{docMessage(31, "x1"), docMessage(32, "x2")}
 		rt := b123Runtime(f)
+		rt.TrackMessage(b30Chat, 7) // a message an earlier step left tracked (G-C1-01)
 		res, err := b123Album().Execute(context.Background(), rt)
 		require.NoError(t, err, "[b123:album-success:fixture] error")
 		require.NotNil(t, res, "[b123:album-success:fixture] result")
@@ -188,7 +191,7 @@ func TestB123_Album(t *testing.T) {
 		assert.Equal(t, "sendMediaGroup", res.Method, "[b123:album-success] method")
 		assert.Equal(t, map[string]any{"message_count": 2, "message_ids": []int{31, 32}, "file_ids": []string{"FA", "FB"}},
 			res.Evidence, "[b123:album-success] evidence")
-		assert.Equal(t, b123Tracked(31, 32), rt.CreatedMessages, "[b123:album-success] tracked")
+		assert.Equal(t, b123Tracked(7, 31, 32), rt.CreatedMessages, "[b123:album-success] tracked")
 		assert.Same(t, f.group[1], rt.LastMessage, "[b123:album-success] last")
 		assert.Equal(t, "sendMediaGroup", res.StepName, "[b123:album-success] step_name")
 	})

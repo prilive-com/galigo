@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/prilive-com/galigo/internal/scrub"
+	"github.com/prilive-com/galigo/tg"
 )
 
 // ChatRef returns how a chat id may appear in reports, labels and logs. Under the Bot API id rule, a positive id is a
@@ -54,6 +57,15 @@ func redactIDs(text string, ids []int64) string {
 	return b.String()
 }
 
+// redactSecrets returns text with each configured id printed as "private" (redactIDs, B-188) and then every piece of
+// the bot token replaced by "[REDACTED]" (scrub.TokenFromText, the B-71 rule; B-116). The ids go first, so a token
+// piece never cuts an id. The token rule then sees the text after the ids became "private": a token byte that was
+// covered only together with bytes of a replaced id can stay visible (at most 3 bytes on each side of "private"), and
+// "private" itself can be partly replaced when a token piece matches it. With an empty token it is redactIDs.
+func redactSecrets(text string, ids []int64, token tg.SecretToken) string {
+	return scrub.TokenFromText(redactIDs(text, ids), token)
+}
+
 func isDigit(c byte) bool { return '0' <= c && c <= '9' }
 
 // isPrivateID reports whether the digits (no leading zeros) are the decimal of a positive id in ids.
@@ -68,21 +80,21 @@ func isPrivateID(digits string, ids []int64) bool {
 	return slices.Contains(ids, v)
 }
 
-// redactEvidence returns a copy of v whose string leaves are redacted with redactIDs (B-188). It walks string,
-// map[string]any, []any, []string and []map[string]any; it builds new maps and slices and never changes v. A nil map
-// or slice is returned as it is, so the report keeps null. Any other value (a number, a struct, a typed slice of
-// structs, an error) is returned as it is and is not redacted.
-func redactEvidence(v any, ids []int64) any {
+// redactEvidence returns a copy of v whose string leaves are redacted with redactSecrets: the ids (B-188), then the bot
+// token (B-116). It walks string, map[string]any, []any, []string and []map[string]any; it builds new maps and slices
+// and never changes v. A nil map or slice is returned as it is, so the report keeps null. Any other value (a number, a
+// struct, a typed slice of structs, an error) is returned as it is and is not redacted.
+func redactEvidence(v any, ids []int64, token tg.SecretToken) any {
 	switch x := v.(type) {
 	case string:
-		return redactIDs(x, ids)
+		return redactSecrets(x, ids, token)
 	case map[string]any:
 		if x == nil {
 			return v
 		}
 		out := make(map[string]any, len(x))
 		for k, e := range x {
-			out[k] = redactEvidence(e, ids)
+			out[k] = redactEvidence(e, ids, token)
 		}
 		return out
 	case []any:
@@ -91,7 +103,7 @@ func redactEvidence(v any, ids []int64) any {
 		}
 		out := make([]any, len(x))
 		for i, e := range x {
-			out[i] = redactEvidence(e, ids)
+			out[i] = redactEvidence(e, ids, token)
 		}
 		return out
 	case []string:
@@ -100,7 +112,7 @@ func redactEvidence(v any, ids []int64) any {
 		}
 		out := make([]string, len(x))
 		for i, e := range x {
-			out[i] = redactIDs(e, ids)
+			out[i] = redactSecrets(e, ids, token)
 		}
 		return out
 	case []map[string]any:
@@ -109,7 +121,7 @@ func redactEvidence(v any, ids []int64) any {
 		}
 		out := make([]map[string]any, len(x))
 		for i, m := range x {
-			out[i], _ = redactEvidence(m, ids).(map[string]any)
+			out[i], _ = redactEvidence(m, ids, token).(map[string]any)
 		}
 		return out
 	default:
@@ -117,23 +129,24 @@ func redactEvidence(v any, ids []int64) any {
 	}
 }
 
-// redactAttr returns a slog ReplaceAttr hook that prints "private" in place of each positive id in ids (B-188). It
-// copies ids. A string value is redacted; an error is printed as fmt's %+v (the text the text handler prints for an
-// error that is not an encoding.TextAppender or TextMarshaler; a typed-nil error prints <nil>) and redacted; a value of
-// a type redactEvidence walks is replaced by its redacted copy. Every other value (numbers, structs, typed slices, a
+// redactAttr returns a slog ReplaceAttr hook that prints "private" in place of each positive id in ids (B-188) and
+// "[REDACTED]" in place of each piece of the bot token (B-116), with redactSecrets. It copies ids. A string value is
+// redacted; an error is printed as fmt's %+v (the text the text handler prints for an error that is not an
+// encoding.TextAppender or TextMarshaler; a typed-nil error prints <nil>) and redacted; a value of a type
+// redactEvidence walks is replaced by its redacted copy. Every other value (numbers, structs, typed slices, a
 // map[string]string) is kept as it is.
-func redactAttr(ids []int64) func(groups []string, a slog.Attr) slog.Attr {
+func redactAttr(ids []int64, token tg.SecretToken) func(groups []string, a slog.Attr) slog.Attr {
 	ids = slices.Clone(ids)
 	return func(_ []string, a slog.Attr) slog.Attr {
 		switch a.Value.Kind() {
 		case slog.KindString:
-			a.Value = slog.StringValue(redactIDs(a.Value.String(), ids))
+			a.Value = slog.StringValue(redactSecrets(a.Value.String(), ids, token))
 		case slog.KindAny:
 			switch v := a.Value.Any().(type) {
 			case error:
-				a.Value = slog.StringValue(redactIDs(fmt.Sprintf("%+v", v), ids))
+				a.Value = slog.StringValue(redactSecrets(fmt.Sprintf("%+v", v), ids, token))
 			case map[string]any, []any, []string, []map[string]any:
-				a.Value = slog.AnyValue(redactEvidence(v, ids))
+				a.Value = slog.AnyValue(redactEvidence(v, ids, token))
 			}
 		}
 		return a
@@ -141,9 +154,9 @@ func redactAttr(ids []int64) func(groups []string, a slog.Attr) slog.Attr {
 }
 
 // NewLogger returns the testbot's text logger: slog's text handler at level, writing to w, whose ReplaceAttr hook
-// prints "private" in place of each positive id in ids (B-188). With no ids it prints as the plain text handler, except
-// that an error is always printed as fmt's %+v (see redactAttr). The hook acts only inside slog's built-in handlers; a
-// custom handler must keep it.
-func NewLogger(w io.Writer, level slog.Level, ids []int64) *slog.Logger {
-	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: redactAttr(ids)}))
+// prints "private" in place of each positive id in ids (B-188) and "[REDACTED]" in place of each piece of token
+// (B-116). With no ids and an empty token it prints as the plain text handler, except that an error is always printed
+// as fmt's %+v (see redactAttr). The hook acts only inside slog's built-in handlers; a custom handler must keep it.
+func NewLogger(w io.Writer, level slog.Level, ids []int64, token tg.SecretToken) *slog.Logger {
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: redactAttr(ids, token)}))
 }

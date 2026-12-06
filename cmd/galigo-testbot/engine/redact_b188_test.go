@@ -212,7 +212,7 @@ func TestB188_RedactEvidence(t *testing.T) {
 		assert.Equal(t, want, got, "[b188:%s] value", row)
 	}
 	t.Run("nil-untyped", func(t *testing.T) {
-		assert.Nil(t, redactEvidence(nil, ids), "[b188:nil-untyped] nil in, nil out")
+		assert.Nil(t, redactEvidence(nil, ids, ""), "[b188:nil-untyped] nil in, nil out")
 	})
 	for _, c := range []struct {
 		name string
@@ -224,49 +224,49 @@ func TestB188_RedactEvidence(t *testing.T) {
 		{"nil-maps", []map[string]any(nil)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got := redactEvidence(c.in, ids)
+			got := redactEvidence(c.in, ids, "")
 			assert.Equal(t, reflect.TypeOf(c.in), reflect.TypeOf(got), "[b188:%s] the same type", c.name)
 			if got != nil {
 				assert.True(t, reflect.ValueOf(got).IsNil(), "[b188:%s] still nil", c.name)
 			}
 		})
 	}
-	t.Run("string", func(t *testing.T) { eq(t, "string", "u private", redactEvidence("u 7300000001", ids)) })
+	t.Run("string", func(t *testing.T) { eq(t, "string", "u private", redactEvidence("u 7300000001", ids, "")) })
 	t.Run("map-top", func(t *testing.T) {
-		eq(t, "map-top", map[string]any{"d": "user private"}, redactEvidence(map[string]any{"d": "user 7300000001"}, ids))
+		eq(t, "map-top", map[string]any{"d": "user private"}, redactEvidence(map[string]any{"d": "user 7300000001"}, ids, ""))
 	})
 	t.Run("map-nested", func(t *testing.T) {
 		eq(t, "map-nested", map[string]any{"n": map[string]any{"d": "x private"}},
-			redactEvidence(map[string]any{"n": map[string]any{"d": "x 7300000001"}}, ids))
+			redactEvidence(map[string]any{"n": map[string]any{"d": "x 7300000001"}}, ids, ""))
 	})
 	t.Run("anys", func(t *testing.T) {
 		eq(t, "anys", []any{"x private", map[string]any{"d": "y private"}},
-			redactEvidence([]any{"x 7300000001", map[string]any{"d": "y 7300000001"}}, ids))
+			redactEvidence([]any{"x 7300000001", map[string]any{"d": "y 7300000001"}}, ids, ""))
 	})
 	t.Run("strings", func(t *testing.T) {
-		eq(t, "strings", []string{"x private"}, redactEvidence([]string{"x 7300000001"}, ids))
+		eq(t, "strings", []string{"x private"}, redactEvidence([]string{"x 7300000001"}, ids, ""))
 	})
 	t.Run("maps", func(t *testing.T) {
-		eq(t, "maps", []map[string]any{{"d": "x private"}}, redactEvidence([]map[string]any{{"d": "x 7300000001"}}, ids))
+		eq(t, "maps", []map[string]any{{"d": "x private"}}, redactEvidence([]map[string]any{{"d": "x 7300000001"}}, ids, ""))
 	})
 	t.Run("scalars", func(t *testing.T) {
 		// "i" is a native int, so it uses an id that fits in 32 bits (GOARCH=386 compiles this file too).
 		in := map[string]any{"i": 73000001, "i64": int64(7300000001), "b": true, "f": float64(7300000001),
 			"n": json.Number("7300000001")}
 		eq(t, "scalars", map[string]any{"i": 73000001, "i64": int64(7300000001), "b": true, "f": float64(7300000001),
-			"n": json.Number("7300000001")}, redactEvidence(in, append(append([]int64{}, ids...), 73000001)))
+			"n": json.Number("7300000001")}, redactEvidence(in, append(append([]int64{}, ids...), 73000001), ""))
 	})
 	t.Run("struct-kept", func(t *testing.T) {
 		in := struct{ S string }{"x 7300000001"}
-		eq(t, "struct-kept", in, redactEvidence(in, ids))
+		eq(t, "struct-kept", in, redactEvidence(in, ids, ""))
 	})
 	t.Run("map-string-string-kept", func(t *testing.T) {
 		eq(t, "map-string-string-kept", map[string]string{"d": "x 7300000001"},
-			redactEvidence(map[string]string{"d": "x 7300000001"}, ids))
+			redactEvidence(map[string]string{"d": "x 7300000001"}, ids, ""))
 	})
 	t.Run("error-leaf-kept", func(t *testing.T) {
 		e := errors.New("x 7300000001")
-		got := redactEvidence(map[string]any{"e": e}, ids)
+		got := redactEvidence(map[string]any{"e": e}, ids, "")
 		m, ok := got.(map[string]any)
 		require.True(t, ok, "[b188:error-leaf-kept:fixture] a map")
 		assert.Same(t, e, m["e"], "[b188:error-leaf-kept] the error value is kept")
@@ -290,13 +290,13 @@ func TestB188_RedactEvidence(t *testing.T) {
 	}
 	t.Run("input-unchanged", func(t *testing.T) {
 		in, copyOf := fixture()
-		_ = redactEvidence(in, ids)
+		_ = redactEvidence(in, ids, "")
 		assert.Equal(t, copyOf, in, "[b188:input-unchanged] the input is not changed")
 	})
 	t.Run("result-owned", func(t *testing.T) {
 		in, _ := fixture()
 		origMap0 := in["maps"].([]map[string]any)[0]
-		out, ok := redactEvidence(in, ids).(map[string]any)
+		out, ok := redactEvidence(in, ids, "").(map[string]any)
 		require.True(t, ok, "[b188:result-owned:fixture] a map")
 		const mark = "b188-written"
 		if m, ok := out["maps"].([]map[string]any); ok && len(m) > 0 {
@@ -353,7 +353,7 @@ func TestB188_RedactEvidence(t *testing.T) {
 func b188LogOne(t *testing.T, row string, ids []int64, fn func(l *slog.Logger)) b188Record {
 	t.Helper()
 	var buf bytes.Buffer
-	fn(NewLogger(&buf, slog.LevelInfo, ids))
+	fn(NewLogger(&buf, slog.LevelInfo, ids, ""))
 	recs := b188ParseLog(t, row, buf.String())
 	require.Len(t, recs, 1, "[b188:%s:fixture] one record", row)
 	return recs[0]
@@ -410,7 +410,7 @@ func TestB188_Logger(t *testing.T) {
 	}
 	t.Run("typed-nil", func(t *testing.T) {
 		var buf bytes.Buffer
-		l := NewLogger(&buf, slog.LevelInfo, ids)
+		l := NewLogger(&buf, slog.LevelInfo, ids, "")
 		var e error = (*b188Err)(nil)
 		if assert.NotPanics(t, func() { l.Info("m", "err", e) }, "[b188:typed-nil] logging a typed nil error") {
 			recs := b188ParseLog(t, "typed-nil", buf.String())
@@ -420,10 +420,10 @@ func TestB188_Logger(t *testing.T) {
 	})
 	t.Run("level", func(t *testing.T) {
 		var buf bytes.Buffer
-		NewLogger(&buf, slog.LevelInfo, ids).Debug("x 7300000001")
+		NewLogger(&buf, slog.LevelInfo, ids, "").Debug("x 7300000001")
 		assert.Equal(t, "", buf.String(), "[b188:level] Debug is not written at Info")
 		buf.Reset()
-		NewLogger(&buf, slog.LevelDebug, ids).Debug("d")
+		NewLogger(&buf, slog.LevelDebug, ids, "").Debug("d")
 		recs := b188ParseLog(t, "level", buf.String())
 		require.Len(t, recs, 1, "[b188:level] one Debug record is written at Debug")
 		assert.Equal(t, "DEBUG", recs[0].get("level"), "[b188:level] Debug is written at Debug")
@@ -432,7 +432,7 @@ func TestB188_Logger(t *testing.T) {
 	t.Run("ids-copied", func(t *testing.T) {
 		var buf bytes.Buffer
 		s := []int64{b188A1}
-		l := NewLogger(&buf, slog.LevelInfo, s)
+		l := NewLogger(&buf, slog.LevelInfo, s, "")
 		s[0] = 7300000099
 		l.Info("m", "k", "7300000001")
 		l.Info("m", "k", "7300000099")
@@ -471,13 +471,13 @@ func TestB188_Logger(t *testing.T) {
 	}{{"nil-ids-identity", nil}, {"no-id-identity", ids}} {
 		t.Run(c.row, func(t *testing.T) {
 			var b bytes.Buffer
-			records(NewLogger(&b, slog.LevelInfo, c.ids))
+			records(NewLogger(&b, slog.LevelInfo, c.ids, ""))
 			assert.Equal(t, plain, noTime.ReplaceAllString(b.String(), ""), "[b188:%s] byte-identical to a plain handler", c.row)
 		})
 	}
 	t.Run("concurrent", func(t *testing.T) {
 		var buf bytes.Buffer
-		l := NewLogger(&buf, slog.LevelInfo, ids)
+		l := NewLogger(&buf, slog.LevelInfo, ids, "")
 		var wg sync.WaitGroup
 		for g := range 8 {
 			wg.Add(1)

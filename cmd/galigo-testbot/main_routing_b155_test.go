@@ -46,7 +46,7 @@ type b155Pkg struct {
 	mainImp []string // main.go's imports, as the path, or "name path" for a named import
 }
 
-// b155MainImports is main.go's import list at e234189. The four routing functions must be in main.go (fn), so a
+// b155MainImports is main.go's import list at e234189, plus internal/scrub (B-116). The four routing functions must be in main.go (fn), so a
 // package they use is one of these: a new import, or a new path under a name already used, changes this list.
 var b155MainImports = []string{
 	"context", "flag", "fmt", "log/slog", "os", "os/signal", "strings", "syscall",
@@ -56,6 +56,7 @@ var b155MainImports = []string{
 	"github.com/prilive-com/galigo/cmd/galigo-testbot/evidence",
 	"github.com/prilive-com/galigo/cmd/galigo-testbot/registry",
 	"github.com/prilive-com/galigo/cmd/galigo-testbot/suites",
+	"github.com/prilive-com/galigo/internal/scrub",
 	"github.com/prilive-com/galigo/receiver",
 	"github.com/prilive-com/galigo/sender",
 	"github.com/prilive-com/galigo/tg",
@@ -256,9 +257,9 @@ func TestB155_RunRouting(t *testing.T) {
 			`*ast.IfStmt: suite == ""`,
 			`*ast.IfStmt: isInteractiveSuite(suite)`,
 			`*ast.AssignStmt: suiteScenarios(suite)`,
-			`*ast.ExprStmt: sendMessage(ctx, adapter, chatID, "Unknown suite: "+suite)`,
+			`*ast.ExprStmt: sendMessage(ctx, adapter, chatID, "Unknown suite: "+scrub.TokenFromText(suite, cfg.Token))`,
 		}, []string{"availableSuites", "isInteractiveSuite", "privateIDs", "sendMessage", "suiteScenarios"},
-			[]string{"engine", "evidence", "fmt", "suites", "tg"}},
+			[]string{"engine", "evidence", "fmt", "scrub", "suites", "tg"}},
 		{"runSuiteCommand", "suite", []string{
 			`*ast.IfStmt: isInteractiveSuite(suite)`,
 			`*ast.AssignStmt: suiteScenarios(suite)`,

@@ -1002,12 +1002,13 @@ type SendMediaGroupByFileIDStep struct {
 func (s *SendMediaGroupByFileIDStep) Name() string { return "sendMediaGroup" }
 
 func (s *SendMediaGroupByFileIDStep) Execute(ctx context.Context, rt *Runtime) (*StepResult, error) {
+	res := &StepResult{StepName: s.Name(), Method: "sendMediaGroup"} // returned on every path (B-123)
 	media := make([]MediaInput, 0, len(s.FileKeys))
 	fileIDs := make([]string, 0, len(s.FileKeys))
 	for _, key := range s.FileKeys {
 		fileID := rt.CapturedFileIDs[key]
 		if fileID == "" {
-			return nil, fmt.Errorf("no file_id captured for key %q", key)
+			return res, fmt.Errorf("no file_id captured for key %q", key)
 		}
 		m := MediaFromFileID(fileID)
 		m.Type = s.MediaType
@@ -1017,37 +1018,33 @@ func (s *SendMediaGroupByFileIDStep) Execute(ctx context.Context, rt *Runtime) (
 
 	messages, err := rt.Sender.SendMediaGroup(ctx, rt.ChatID, media)
 	if err != nil {
-		return nil, err
+		return res, err
 	}
 
-	var msgIDs []int
 	for _, msg := range messages {
 		rt.TrackMessage(rt.ChatID, msg.MessageID)
-		msgIDs = append(msgIDs, msg.MessageID)
+		res.MessageIDs = append(res.MessageIDs, msg.MessageID)
 	}
 	if len(messages) > 0 {
 		rt.LastMessage = messages[len(messages)-1]
 	}
 
 	if len(messages) != len(s.FileKeys) {
-		return nil, fmt.Errorf("album has %d messages, want %d", len(messages), len(s.FileKeys))
+		return res, fmt.Errorf("album has %d messages, want %d", len(messages), len(s.FileKeys))
 	}
 	for i, msg := range messages {
 		if !hasMediaKind(msg, s.MediaType) {
-			return nil, fmt.Errorf("album message %d is not a %s", i+1, s.MediaType)
+			return res, fmt.Errorf("album message %d is not a %s", i+1, s.MediaType)
 		}
 	}
 
-	return &StepResult{
-		Method:     "sendMediaGroup",
-		MessageIDs: msgIDs,
-		FileIDs:    fileIDs,
-		Evidence: map[string]any{
-			"message_count": len(messages),
-			"message_ids":   msgIDs,
-			"file_ids":      fileIDs,
-		},
-	}, nil
+	res.FileIDs = fileIDs
+	res.Evidence = map[string]any{
+		"message_count": len(messages),
+		"message_ids":   res.MessageIDs,
+		"file_ids":      fileIDs,
+	}
+	return res, nil
 }
 
 // EditMessageMediaByFileIDStep replaces the media of the last message with a

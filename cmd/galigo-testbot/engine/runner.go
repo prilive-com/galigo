@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/prilive-com/galigo/internal/scrub"
 	"github.com/prilive-com/galigo/tg"
 )
 
@@ -22,7 +23,15 @@ type Runner struct {
 	retryOn429    bool
 	max429Retries int
 	logger        *slog.Logger
-	userIDs       []int64 // configured private ids, copied in NewRunner (B-188)
+	userIDs       []int64        // configured private ids, copied in NewRunner (B-188)
+	token         tg.SecretToken // the bot token, removed from stored and logged text (B-116)
+}
+
+// Format implements fmt.Formatter, so fmt does not print the bot token held in an unexported field (B-116, the B-98
+// holder rule). It has a value receiver (the type holds no lock), so a Runner value is redacted too; a nil *Runner
+// prints <nil>.
+func (r Runner) Format(f fmt.State, verb rune) {
+	scrub.FormatHolder(f, verb, "engine.Runner", false)
 }
 
 // RunnerConfig holds runner configuration.
@@ -36,6 +45,9 @@ type RunnerConfig struct {
 	// each of them, and of the runtime's chat, admin and test user ids, in the error and evidence text it stores and
 	// logs (B-188).
 	UserIDs []int64
+	// Token is the bot token. The runner prints "[REDACTED]" in place of every piece of it (the B-71 rule) in the same
+	// error and evidence text, after the ids, and in each StepResult.FileIDs entry (B-116).
+	Token tg.SecretToken
 }
 
 // NewRunner creates a new scenario runner.
@@ -49,13 +61,14 @@ func NewRunner(rt *Runtime, cfg RunnerConfig, logger *slog.Logger) *Runner {
 		max429Retries: cfg.Max429Retries,
 		logger:        logger,
 		userIDs:       slices.Clone(cfg.UserIDs),
+		token:         cfg.Token,
 	}
 }
 
 // redactText prints "private" in place of each configured id and of the runtime's chat, admin and test user ids,
-// read at the call (B-188).
+// read at the call (B-188), and then "[REDACTED]" in place of each piece of the bot token (B-116).
 func (r *Runner) redactText(s string) string {
-	return redactIDs(s, r.privateIDs())
+	return redactSecrets(s, r.privateIDs(), r.token)
 }
 
 func (r *Runner) privateIDs() []int64 {
@@ -182,7 +195,7 @@ func (r *Runner) cleanupAfterStop(parent context.Context, result *ScenarioResult
 
 	start := time.Now()
 	raw, failed := deleteTracked(context.WithoutCancel(parent), rt, true)
-	ev := redactEvidence(raw, r.privateIDs())
+	ev := redactEvidence(raw, r.privateIDs(), r.token)
 	step := StepResult{
 		StepName: "cleanup after stop",
 		Method:   "deleteMessage",
@@ -269,7 +282,15 @@ func (r *Runner) runStep(ctx context.Context, step Step) (*StepResult, error) {
 	}
 
 	stepResult.Duration = time.Since(start)
-	stepResult.Evidence = redactEvidence(stepResult.Evidence, r.privateIDs())
+	stepResult.Evidence = redactEvidence(stepResult.Evidence, r.privateIDs(), r.token)
+	// A new slice, so the step's own slice (which a step may also put in its evidence) keeps the raw values (B-116).
+	if stepResult.FileIDs != nil {
+		ids := make([]string, len(stepResult.FileIDs))
+		for i, id := range stepResult.FileIDs {
+			ids[i] = scrub.TokenFromText(id, r.token)
+		}
+		stepResult.FileIDs = ids
+	}
 	// The budget counts every message the step reports, also when the step then fails: it was sent (B-65 65a).
 	r.messageCount += len(stepResult.MessageIDs) + len(stepResult.EphemeralMessageIDs)
 

@@ -187,9 +187,9 @@ func TestB188_Wiring(t *testing.T) {
 		case *ast.AssignStmt:
 			if len(s.Lhs) == 1 && isIdent(s.Lhs[0], "logger") && len(s.Rhs) == 1 {
 				switch {
-				case s.Tok == token.DEFINE && src(s.Rhs[0]) == "engine.NewLogger(os.Stdout, logLevel, nil)":
+				case s.Tok == token.DEFINE && src(s.Rhs[0]) == `engine.NewLogger(os.Stdout, logLevel, nil, "")`:
 					idx["define"] = i
-				case s.Tok == token.ASSIGN && src(s.Rhs[0]) == "engine.NewLogger(os.Stdout, logLevel, privateIDs(cfg))":
+				case s.Tok == token.ASSIGN && src(s.Rhs[0]) == "engine.NewLogger(os.Stdout, logLevel, privateIDs(cfg), cfg.Token)":
 					idx["rebuild"] = i
 				}
 			}
@@ -398,7 +398,7 @@ func TestB188_WholeRun(t *testing.T) {
 	})
 	cfg := &config.Config{Admins: []int64{b188A1, b188A2}, ChatID: b188PC}
 	var logBuf bytes.Buffer
-	logger := engine.NewLogger(&logBuf, slog.LevelDebug, privateIDs(cfg))
+	logger := engine.NewLogger(&logBuf, slog.LevelDebug, privateIDs(cfg), "")
 	adapter := engine.NewSenderAdapter(testutil.NewTestClient(t, server.BaseURL()))
 	rt := engine.NewRuntime(adapter, b188GC, b188A1)
 	rt.TestUserID = b188TU
@@ -485,7 +485,7 @@ func TestB188_RunReply(t *testing.T) {
 	client := testutil.NewTestClient(t, server.BaseURL())
 	adapter := engine.NewSenderAdapter(client)
 	var logBuf bytes.Buffer
-	logger := engine.NewLogger(&logBuf, slog.LevelDebug, privateIDs(cfg))
+	logger := engine.NewLogger(&logBuf, slog.LevelDebug, privateIDs(cfg), "")
 	handleRun(context.Background(), cfg, client, adapter, logger, b188GC, "chat-info-94", nil)
 	assert.Equal(t, 1, getChats, "[b188:%s:fixture] getChat called once", row)
 	var texts []string

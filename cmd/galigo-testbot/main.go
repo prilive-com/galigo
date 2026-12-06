@@ -16,6 +16,7 @@ import (
 	"github.com/prilive-com/galigo/cmd/galigo-testbot/evidence"
 	"github.com/prilive-com/galigo/cmd/galigo-testbot/registry"
 	"github.com/prilive-com/galigo/cmd/galigo-testbot/suites"
+	"github.com/prilive-com/galigo/internal/scrub"
 	"github.com/prilive-com/galigo/receiver"
 	"github.com/prilive-com/galigo/sender"
 	"github.com/prilive-com/galigo/tg"
@@ -38,7 +39,7 @@ func main() {
 	if os.Getenv("TESTBOT_LOG_LEVEL") == "debug" {
 		logLevel = slog.LevelDebug
 	}
-	logger := engine.NewLogger(os.Stdout, logLevel, nil)
+	logger := engine.NewLogger(os.Stdout, logLevel, nil, "")
 
 	// Handle --status flag early (doesn't need config)
 	if *showStatus {
@@ -52,8 +53,9 @@ func main() {
 		logger.Error("failed to load config", "error", err)
 		os.Exit(1)
 	}
-	// From here on the log prints "private" in place of a configured admin or test chat id (B-188).
-	logger = engine.NewLogger(os.Stdout, logLevel, privateIDs(cfg))
+	// From here on the log prints "private" in place of a configured admin or test chat id (B-188), and "[REDACTED]" in
+	// place of each piece of the bot token (B-116).
+	logger = engine.NewLogger(os.Stdout, logLevel, privateIDs(cfg), cfg.Token)
 
 	logStart(logger, cfg)
 
@@ -327,6 +329,7 @@ func runSuiteCommand(cfg *config.Config, senderClient *sender.Client, logger *sl
 		RetryOn429:    cfg.RetryOn429,
 		Max429Retries: cfg.Max429Retries,
 		UserIDs:       privateIDs(cfg),
+		Token:         cfg.Token,
 	}, logger)
 
 	// Interactive (opt-in, excluded from "all")
@@ -436,6 +439,7 @@ func runInteractiveSuite(cfg *config.Config, senderClient *sender.Client, logger
 		RetryOn429:    cfg.RetryOn429,
 		Max429Retries: cfg.Max429Retries,
 		UserIDs:       privateIDs(cfg),
+		Token:         cfg.Token,
 	}, logger)
 
 	// Forward callback queries from polling to the runtime channel
@@ -605,6 +609,7 @@ func handleRun(ctx context.Context, cfg *config.Config, senderClient *sender.Cli
 		RetryOn429:    cfg.RetryOn429,
 		Max429Retries: cfg.Max429Retries,
 		UserIDs:       privateIDs(cfg),
+		Token:         cfg.Token,
 	}, logger)
 
 	var scenarios []engine.Scenario
@@ -627,7 +632,7 @@ func handleRun(ctx context.Context, cfg *config.Config, senderClient *sender.Cli
 	} else {
 		var ok bool
 		if scenarios, ok = suiteScenarios(suite); !ok {
-			sendMessage(ctx, adapter, chatID, "Unknown suite: "+suite)
+			sendMessage(ctx, adapter, chatID, "Unknown suite: "+scrub.TokenFromText(suite, cfg.Token))
 			return
 		}
 	}
@@ -654,7 +659,8 @@ func handleRun(ctx context.Context, cfg *config.Config, senderClient *sender.Cli
 	if filename != "" {
 		summary += fmt.Sprintf("\nReport: %s", filename)
 	}
-	sendMessage(ctx, adapter, chatID, summary)
+	// The whole reply, the report path too, goes through the token scrub (B-116).
+	sendMessage(ctx, adapter, chatID, scrub.TokenFromText(summary, cfg.Token))
 }
 
 func handleStatus(ctx context.Context, adapter *engine.SenderAdapter, chatID int64) {

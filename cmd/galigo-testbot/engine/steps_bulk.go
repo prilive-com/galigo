@@ -18,26 +18,26 @@ func (s *SeedMessagesStep) Execute(ctx context.Context, rt *Runtime) (*StepResul
 		count = 3
 	}
 
+	res := &StepResult{StepName: s.Name(), Method: "sendMessage"}
 	rt.BulkMessageIDs = make([]int, 0, count)
 
 	for i := 1; i <= count; i++ {
 		msg, err := rt.Sender.SendMessage(ctx, rt.ChatID,
 			fmt.Sprintf("Bulk test message %d/%d", i, count))
 		if err != nil {
-			return nil, fmt.Errorf("seedMessages %d/%d: %w", i, count, err)
+			res.MessageIDs = rt.BulkMessageIDs // the messages sent before this one (B-123)
+			return res, fmt.Errorf("seedMessages %d/%d: %w", i, count, err)
 		}
 		rt.BulkMessageIDs = append(rt.BulkMessageIDs, msg.MessageID)
 		rt.TrackMessage(rt.ChatID, msg.MessageID)
 	}
 
-	return &StepResult{
-		Method:     "sendMessage",
-		MessageIDs: rt.BulkMessageIDs,
-		Evidence: map[string]any{
-			"seeded_count": count,
-			"message_ids":  rt.BulkMessageIDs,
-		},
-	}, nil
+	res.MessageIDs = rt.BulkMessageIDs
+	res.Evidence = map[string]any{
+		"seeded_count": count,
+		"message_ids":  rt.BulkMessageIDs,
+	}
+	return res, nil
 }
 
 // ForwardMessagesStep forwards messages from BulkMessageIDs.

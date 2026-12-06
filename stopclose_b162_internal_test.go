@@ -22,8 +22,6 @@ import (
 	"github.com/prilive-com/galigo/tg"
 )
 
-const b162FetchFailed = "fetch updates failed"
-
 // b162BotRT: call 1 closes entered and waits for a result array on release or for the request context; later
 // calls wait for the request context.
 type b162BotRT struct {
@@ -223,20 +221,21 @@ func TestB162R2CloseThenStop(t *testing.T) {
 	})
 }
 
-// R7: the Start context is cancelled while the poller is in its request; the loop logs "fetch updates failed" (held
-// by the log handler) and would then return. A Close at that point must still wait and keep the channel open.
+// R7: the Start context is cancelled while the poller is in its request; the loop logs its last record, "polling
+// stopped: context cancelled" (held by the log handler; B-161: no "fetch updates failed" for a context that ended),
+// and would then return. A Close at that point must still wait and keep the channel open.
 func TestB162R7CloseAfterCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		rt := &b162BotRT{entered: make(chan struct{}), release: make(chan string, 1)}
-		lg := &b162BotLog{holdOn: b162FetchFailed, atHold: make(chan struct{}), releaseHold: make(chan struct{})}
+		lg := &b162BotLog{holdOn: "polling stopped: context cancelled", atHold: make(chan struct{}), releaseHold: make(chan struct{})}
 		b := b162Bot(t, rt, lg)
 		defer func() { lg.free(); cancel(); _ = b.sender.Close() }()
 		require.NoError(t, b.Start(ctx))
 		b162Entered(t, rt)
 		cancel()
 		synctest.Wait()
-		require.True(t, b162BotDone(lg.atHold), "the poll loop did not log the failed request")
+		require.True(t, b162BotDone(lg.atHold), "the poll loop did not log its stop record")
 		closed := b162BotGo(func() { _ = b.Close() })
 		synctest.Wait()
 		assert.False(t, b162BotDone(closed), "Close returned while the cancelled poller was still running")

@@ -942,7 +942,7 @@ S73 runs in `--run ephemeral` and `--run all`. The two sends need the bot to be 
 |----------|---------|-------------|
 | S81-ReplyFamily | sendMessage, forwardMessage, deleteMessage | A source message in the test chat (it starts with an emoji). Its forward to the same chat must have a `forward_origin` of type `user` with the bot as `sender_user` and the source's date. A reply with a plain-text quote (`quote` "quote-target", `quote_position` 43, the UTF-16 offset) must come back with the same quote text and position and `is_manual`. An external reply in the first admin's private chat to the source must have an `external_reply` whose origin is the same user origin; its `chat` and `message_id`, when present, must name the source (on a supergroup they must be present). Errors and evidence name no user id; the evidence keys are `origin_type`, `quote_matches`, `position`, `is_manual`, `reply_chat_set` and `reply_message_id_set` |
 
-S81 runs in `--run reply-family` and `--run all`; it is not in `core`. The external reply sends one message to the first admin's private chat (`TESTBOT_ADMINS`), and the cleanup deletes it. The run's chat must be a group or a supergroup: a private run chat skips the external reply, and a channel skips the forward and the external reply.
+S81 runs in `--run reply-family` and `--run all`; it is not in `core`. The external reply sends one message to the first admin's private chat (`TESTBOT_ADMINS`), and the cleanup deletes it. The run's chat must be a group or a supergroup (only a supergroup is proved live): a private run chat skips S81 at the external reply, and a channel skips S81 at the forward (a skip ends the scenario).
 
 #### Interactive (opt-in, excluded from `--run all`)
 

@@ -202,6 +202,8 @@ func TestB68_Forward(t *testing.T) {
 			if assert.NotNil(t, res, tag+"result") {
 				assert.Equal(t, []int{b68Reply}, res.MessageIDs, tag+"message_ids")
 				b68NoIDs(t, tag+"evidence_ids", fmt.Sprint(res.Evidence), append(b68IDs, b68Bot+1, b68Bot-1))
+				// A failed check adds no origin_type: the live checker reads origin_type "user" as the check passed (A-C2-01).
+				assert.NotContains(t, res.Evidence, "origin_type", tag+"no_origin_type")
 			}
 			assert.Same(t, src, rt.LastMessage, tag+"last_message")
 		})

@@ -648,7 +648,7 @@ TESTBOT_LOG_LEVEL=info            # info or debug
 ### Running Acceptance Tests
 
 ```bash
-# Run all scenarios (Phase A + B + C + D + E, excludes interactive/webhook/checklists)
+# Run all scenarios (Phase A + B + C + D + E, excludes interactive/webhook/checklists; S81 in it sends one message to the first admin's private chat)
 go run ./cmd/galigo-testbot --run all
 
 # Run by phase
@@ -745,6 +745,9 @@ go run ./cmd/galigo-testbot --run suggested-posts        # suggested_post_parame
 
 # Ephemeral messages (S73; Bot API 10.3/10.4; the bot must be an administrator of the test chat)
 go run ./cmd/galigo-testbot --run ephemeral              # ephemeral messages to the first admin, sent, edited and deleted
+
+# Reply family (S81: forward origin, plain-text quote, external reply)
+go run ./cmd/galigo-testbot --run reply-family           # sends one message to the first admin's private chat; the cleanup deletes it
 
 # Show method coverage
 go run ./cmd/galigo-testbot --status
@@ -933,6 +936,14 @@ S71 and S72 run in `--run suggested-posts` and `--run all`. A successful suggest
 
 S73 runs in `--run ephemeral` and `--run all`. The two sends need the bot to be an administrator of the test chat (an administrator bot can send an ephemeral message to any non-bot member at any time); otherwise the scenario is skipped after the reply step. S73 shows that Telegram accepts the sends for the named receiver, accepts the edits and the deletes and refuses the unknown callback query; it does not show what the admin's app displays. The server gives the same refusal when `chat_id` is set, so only the mock tests check that galigo leaves `chat_id` out. In the same way the server answers True to an edit even when a value has the wrong type (it accepts a `show_caption_above_media` that is not a Boolean), so only the mock tests prove what galigo sends: `rich_message`, `show_caption_above_media` and the rich upload in `sender/ephemeral_edit_b65b_test.go`, the media upload in `sender/api102c_test.go`. A successful ephemeral reply to a callback query needs a real button press (interactive): the mock tests check galigo's request and its handling of a fake success only.
 
+#### Reply family (S81)
+
+| Scenario | Methods | Description |
+|----------|---------|-------------|
+| S81-ReplyFamily | sendMessage, forwardMessage, deleteMessage | A source message in the test chat (it starts with an emoji). Its forward to the same chat must have a `forward_origin` of type `user` with the bot as `sender_user` and the source's date. A reply with a plain-text quote (`quote` "quote-target", `quote_position` 43, the UTF-16 offset) must come back with the same quote text and position and `is_manual`. An external reply in the first admin's private chat to the source must have an `external_reply` whose origin is the same user origin; its `chat` and `message_id`, when present, must name the source (on a supergroup they must be present). Errors and evidence name no user id; the evidence keys are `origin_type`, `quote_matches`, `position`, `is_manual`, `reply_chat_set` and `reply_message_id_set` |
+
+S81 runs in `--run reply-family` and `--run all`; it is not in `core`. The external reply sends one message to the first admin's private chat (`TESTBOT_ADMINS`), and the cleanup deletes it. The run's chat must be a group or a supergroup (only a supergroup is proved live): a private run chat skips S81 at the external reply, and a channel skips S81 at the forward (a skip ends the scenario).
+
 #### Interactive (opt-in, excluded from `--run all`)
 
 | Scenario | Methods | Description |
@@ -1054,6 +1065,7 @@ cmd/galigo-testbot/
 │   ├── steps_share104.go  # Bot API 10.4 share theme backdrops step (GetChatShareThemeBackdropsStep; S78)
 │   ├── steps_gift104.go   # Bot API 10.4 unique gift steps (GetUniqueGiftStep, DeleteBusinessAccountGiftStep; S79)
 │   ├── steps_owned_gifts.go # Owned gift list steps (GetBusinessAccountGiftsStep, GetUserGiftsStep, GetChatGiftsStep; S80)
+│   ├── steps_replies.go   # Reply family steps (ReplyQuoteStep, ExternalReplyStep; ForwardMessageStep.CheckOrigin is in steps.go; S81)
 │   ├── errors.go        # SkipError for graceful prerequisite handling
 │   ├── require.go       # RequireAdmin, RequireCanChangeInfo, RequireCanRestrict, etc.
 │   ├── fixtures.go      # MinimalPNG inline fixture for chat photo tests
@@ -1080,6 +1092,7 @@ cmd/galigo-testbot/
 │   ├── api104.go      # Bot API 10.4 (S76: the five widget methods, refusal only; S77: rich quotes; S78: share theme backdrops; S79: unique gifts)
 │   ├── suggested_post.go # Suggested posts, Bot API 9.2 (S71, S72)
 │   ├── ephemeral.go   # Ephemeral messages, Bot API 10.3/10.4 (S73)
+│   ├── replies.go     # Reply family: forward origin, plain-text quote, external reply (S81)
 │   ├── interactive.go # Interactive scenarios (S12, opt-in)
 │   └── webhook.go     # Webhook scenarios (S13-S14, opt-in)
 ├── fixtures/
@@ -1102,6 +1115,7 @@ cmd/galigo-testbot/
    func (s *SendLocationStep) Name() string { return "sendLocation" }
    func (s *SendLocationStep) Execute(ctx context.Context, rt *Runtime) (*StepResult, error) {
        // Call rt.Sender, track message, return evidence
+       // on an error after a send, return the result with the ids sent
    }
    ```
 
@@ -1123,7 +1137,7 @@ cmd/galigo-testbot/
    }
    ```
 
-5. **Register suite** in `suiteScenarios` (`main.go`; both `--run` and `/run` use it), add its row to `b49Routes` in `main_suites_b49_test.go`, and add every new label (and every new name `isInteractiveSuite` accepts) to `availableSuites` and `b49SuiteList`: the `-run` flag help and the `/run` usage reply print `availableSuites`, and `TestB126_AvailableSuitesIsEveryRoute` fails if a name is missing. Add it to `/help` and to the run commands above, with a description, if operators should see it there
+5. **Register suite** in `suiteScenarios` (`main.go`; both `--run` and `/run` use it), add its row to `b49Routes` in `main_suites_b49_test.go`, and add every new label (and every new name `isInteractiveSuite` accepts) to `availableSuites` and `b49SuiteList`: the `-run` flag help and the `/run` usage reply print `availableSuites`, and `TestB126_AvailableSuitesIsEveryRoute` fails if a name is missing. Add it to `/help` and to the run commands above, with a description, if operators should see it there. A suite that `--run all` runs also goes into `showCoverageStatus` and `handleStatus` (`main.go`; `TestB48C1_StatusListsCoverAll` checks them)
 
 6. **Add target method** in `registry/registry.go` if not already listed
 

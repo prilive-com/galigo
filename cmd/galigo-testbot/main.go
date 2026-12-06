@@ -111,6 +111,7 @@ func showCoverageStatus(logger *slog.Logger) {
 	scenarios = append(scenarios, suites.AllSuggestedPostScenarios()...)
 	scenarios = append(scenarios, suites.AllEphemeralScenarios()...)
 	scenarios = append(scenarios, suites.AllAPI104Scenarios()...)
+	scenarios = append(scenarios, suites.AllReplyScenarios()...)
 
 	// Convert to Coverer interface
 	coverers := make([]registry.Coverer, len(scenarios))
@@ -135,7 +136,7 @@ func showCoverageStatus(logger *slog.Logger) {
 // availableSuites lists every name --run and the bot's /run accept, in lower case (both also take any case): the
 // case labels of suiteScenarios and the names isInteractiveSuite accepts, each once (B-126). The -run flag help, the
 // CLI's unknown-name message and the bot's /run usage reply print it.
-const availableSuites = "smoke, identity, messages, forward, actions, formatted, formatting, parse-mode, link-preview, core, media, media-uploads, media-groups, edit-media, get-file, edit-message-media, multipart-parsemode, media-file-id, keyboards, inline-keyboard, chat-admin, chat-info, chat-settings, pin-messages, polls, forum-stickers, stickers, sticker-lifecycle, stars, star-balance, invoice, paid-media, suggested-posts, ephemeral, gifts, checklists, interactive, callback, webhook, webhook-lifecycle, get-updates, extras, geo, venue, contact-dice, bulk, reactions, user-info, chat-photo, chat-permissions, bot-config, bot-commands, bot-profile, bot-admin-defaults, api94, api-94, 9.4, styled-buttons, profile-audios, chat-info-94, video-qualities, api95, api-95, 9.5, api96, api-96, 9.6, api100, api-100, 10.0, api101, api-101, 10.1, api102, api-102, 10.2, api103, api-103, 10.3, api104, api-104, 10.4, live-photos, all"
+const availableSuites = "smoke, identity, messages, forward, actions, formatted, formatting, parse-mode, link-preview, core, media, media-uploads, media-groups, edit-media, get-file, edit-message-media, multipart-parsemode, media-file-id, keyboards, inline-keyboard, chat-admin, chat-info, chat-settings, pin-messages, polls, forum-stickers, stickers, sticker-lifecycle, stars, star-balance, invoice, paid-media, suggested-posts, ephemeral, reply-family, gifts, checklists, interactive, callback, webhook, webhook-lifecycle, get-updates, extras, geo, venue, contact-dice, bulk, reactions, user-info, chat-photo, chat-permissions, bot-config, bot-commands, bot-profile, bot-admin-defaults, api94, api-94, 9.4, styled-buttons, profile-audios, chat-info-94, video-qualities, api95, api-95, 9.5, api96, api-96, 9.6, api100, api-100, 10.0, api101, api-101, 10.1, api102, api-102, 10.2, api103, api-103, 10.3, api104, api-104, 10.4, live-photos, all"
 
 // isInteractiveSuite reports whether a suite name (any case) is interactive or callback, which each caller runs
 // itself (B-49).
@@ -218,6 +219,8 @@ func suiteScenarios(suite string) ([]engine.Scenario, bool) {
 		scenarios = suites.AllSuggestedPostScenarios()
 	case "ephemeral":
 		scenarios = suites.AllEphemeralScenarios()
+	case "reply-family":
+		scenarios = suites.AllReplyScenarios()
 	case "invoice":
 		scenarios = []engine.Scenario{suites.S22_Invoice()}
 	// Extended: Gifts
@@ -312,6 +315,7 @@ func suiteScenarios(suite string) ([]engine.Scenario, bool) {
 		scenarios = append(scenarios, suites.AllSuggestedPostScenarios()...)
 		scenarios = append(scenarios, suites.AllEphemeralScenarios()...)
 		scenarios = append(scenarios, suites.AllAPI104Scenarios()...)
+		scenarios = append(scenarios, suites.AllReplyScenarios()...)
 		// Checklists require Telegram Premium — opt-in via --run checklists
 	default:
 		return nil, false
@@ -685,6 +689,7 @@ func handleStatus(ctx context.Context, adapter *engine.SenderAdapter, chatID int
 	scenarios = append(scenarios, suites.AllSuggestedPostScenarios()...)
 	scenarios = append(scenarios, suites.AllEphemeralScenarios()...)
 	scenarios = append(scenarios, suites.AllAPI104Scenarios()...)
+	scenarios = append(scenarios, suites.AllReplyScenarios()...)
 
 	coverers := make([]registry.Coverer, len(scenarios))
 	for i, s := range scenarios {
@@ -742,6 +747,7 @@ Extended:
   paid-media        - Send paid media: photo, video, live photo (S70)
   suggested-posts   - Suggested post parameters, approve and decline reach the server (S71, S72)
   ephemeral         - Ephemeral messages to the admin, sent and deleted (S73; bot must be admin)
+  reply-family      - Forward origin, plain-text quote, external reply (S81; sends one message to the first admin's private chat)
   gifts             - Gift catalog (S23), owned gift lists (S80: getUserGifts, getChatGifts; getBusinessAccountGifts refusal only)
   checklists        - Checklist lifecycle (S24)
 
@@ -783,7 +789,7 @@ Webhook (opt-in, excluded from "all"):
   webhook-lifecycle - Set, verify, delete webhook
   get-updates       - Non-blocking getUpdates call
 
-  all      - All non-interactive, non-webhook tests
+  all      - All non-interactive, non-webhook tests (some send messages to the first admin's private chat)
 
 /status - Show method coverage
 

@@ -239,9 +239,14 @@ func (s *DeleteLastMessageStep) Execute(ctx context.Context, rt *Runtime) (*Step
 	}, nil
 }
 
-// ForwardMessageStep forwards the last message.
+// ForwardMessageStep forwards rt.LastMessage from the run's chat to ToChatID (0 = the run's chat). With CheckOrigin
+// (B-68) a channel source skips before the forward, and after the forward is tracked the step checks that its
+// forward_origin is the source's user origin (type "user", the source's sender and date); a failed check returns the
+// result with the error and no origin_type, and a passed check adds origin_type to the evidence. It never sets
+// rt.LastMessage.
 type ForwardMessageStep struct {
-	ToChatID int64 // If 0, uses rt.ChatID
+	ToChatID    int64 // If 0, uses rt.ChatID
+	CheckOrigin bool
 }
 
 func (s *ForwardMessageStep) Name() string { return "forwardMessage" }
@@ -250,28 +255,40 @@ func (s *ForwardMessageStep) Execute(ctx context.Context, rt *Runtime) (*StepRes
 	if rt.LastMessage == nil {
 		return nil, fmt.Errorf("no message to forward")
 	}
+	src := rt.LastMessage
+	if s.CheckOrigin && src.Chat != nil && src.Chat.Type == "channel" {
+		return nil, Skip(channelSkipReason)
+	}
 
 	toChatID := s.ToChatID
 	if toChatID == 0 {
 		toChatID = rt.ChatID
 	}
 
-	msg, err := rt.Sender.ForwardMessage(ctx, toChatID, rt.ChatID, rt.LastMessage.MessageID)
+	msg, err := rt.Sender.ForwardMessage(ctx, toChatID, rt.ChatID, src.MessageID)
 	if err != nil {
 		return nil, err
 	}
 
 	rt.TrackMessage(toChatID, msg.MessageID)
 
-	return &StepResult{
-		Method:     "forwardMessage",
-		MessageIDs: []int{msg.MessageID},
-		Evidence: map[string]any{
-			"original_message_id":  rt.LastMessage.MessageID,
-			"forwarded_message_id": msg.MessageID,
-			"to_chat_id":           ChatRef(toChatID),
-		},
-	}, nil
+	evidence := map[string]any{
+		"original_message_id":  src.MessageID,
+		"forwarded_message_id": msg.MessageID,
+		"to_chat_id":           ChatRef(toChatID),
+	}
+	res := &StepResult{Method: "forwardMessage", MessageIDs: []int{msg.MessageID}, Evidence: evidence}
+	if !s.CheckOrigin {
+		return res, nil
+	}
+	if msg.ForwardOrigin == nil {
+		return res, errors.New("forwardMessage: no forward_origin")
+	}
+	if err := checkUserOrigin(msg.ForwardOrigin, src); err != nil {
+		return res, fmt.Errorf("forwardMessage: forward_origin: %w", err)
+	}
+	evidence["origin_type"] = msg.ForwardOrigin.Type
+	return res, nil
 }
 
 // CopyMessageStep copies the last message.

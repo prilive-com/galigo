@@ -115,7 +115,8 @@ func (c *Client) SendPaidMedia(ctx context.Context, req SendPaidMediaRequest) (*
 
 // validatePaidMediaItems checks each item's files before the request, so a bad
 // item is a ValidationError and never reaches the rate limiters or the circuit
-// breaker (the builder would also refuse it, but there it counts as a failure).
+// breaker (the builder would also refuse it, but only after the rate limiters;
+// the breaker excludes that error, B-81).
 func validatePaidMediaItems(list []InputPaidMedia) error {
 	for i, m := range list {
 		switch {

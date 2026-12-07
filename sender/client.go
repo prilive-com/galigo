@@ -47,8 +47,12 @@ type CircuitBreakerSettings struct {
 	// Timeout is the duration of the open state before transitioning to half-open.
 	Timeout time.Duration
 
-	// ReadyToTrip determines if breaker should trip based on failure counts.
-	// If nil, uses default (50% failure rate after 3 requests).
+	// ReadyToTrip determines if breaker should trip based on failure counts. It is called after a failure.
+	// A request that was not built (B-81) is excluded: Counts.Requests includes it (as before), Counts.TotalExclusions
+	// counts it, and it is not in TotalFailures and neither adds to nor resets the consecutive counts.
+	// If nil, the constructor uses DefaultCircuitBreakerSettings() for every field, not only this one; its ReadyToTrip
+	// trips when Requests - TotalExclusions is at least 3 and 50% of them failed (that count also has the requests that
+	// are still in progress, including one still being built).
 	ReadyToTrip func(counts gobreaker.Counts) bool
 }
 
@@ -59,10 +63,12 @@ func DefaultCircuitBreakerSettings() CircuitBreakerSettings {
 		Interval:    60 * time.Second,
 		Timeout:     30 * time.Second,
 		ReadyToTrip: func(counts gobreaker.Counts) bool {
-			if counts.Requests < 3 {
+			// A request the breaker excluded (a request that was not built, B-81) is not in the ratio.
+			sent := counts.Requests - min(counts.TotalExclusions, counts.Requests)
+			if sent < 3 {
 				return false
 			}
-			ratio := float64(counts.TotalFailures) / float64(counts.Requests)
+			ratio := float64(counts.TotalFailures) / float64(sent)
 			return ratio >= 0.5
 		},
 	}
@@ -265,6 +271,7 @@ func New(token string, opts ...Option) (*Client, error) {
 		Timeout:      c.breakerSettings.Timeout,
 		ReadyToTrip:  c.breakerSettings.ReadyToTrip,
 		IsSuccessful: isBreakerSuccess,
+		IsExcluded:   isRequestBuildError,
 		OnStateChange: func(name string, from, to gobreaker.State) {
 			c.logger.Info("circuit breaker state changed",
 				"name", name,
@@ -325,6 +332,7 @@ func NewFromConfig(cfg Config, opts ...Option) (*Client, error) {
 		Timeout:      c.breakerSettings.Timeout,
 		ReadyToTrip:  c.breakerSettings.ReadyToTrip,
 		IsSuccessful: isBreakerSuccess,
+		IsExcluded:   isRequestBuildError,
 	})
 
 	// P1.2: Start chat limiter cleanup goroutine
@@ -644,7 +652,7 @@ func (c *Client) doRequest(ctx context.Context, method string, payload any) (*ap
 	// InputMedia) whose wire value only the multipart builder produces (B-45).
 	multipartReq, formOnly, err := buildMultipartRequest(payload)
 	if err != nil {
-		return nil, fmt.Errorf("failed to build request: %w", err)
+		return nil, &requestBuildError{fmt.Errorf("failed to build request: %w", err)}
 	}
 
 	var req *http.Request
@@ -672,19 +680,19 @@ func (c *Client) doRequest(ctx context.Context, method string, payload any) (*ap
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, url, pr)
 		if err != nil {
 			pr.Close() // Ensure pipe is cleaned up
-			return nil, fmt.Errorf("failed to create request: %w", scrub.TokenFromError(err, c.config.Token))
+			return nil, &requestBuildError{fmt.Errorf("failed to create request: %w", scrub.TokenFromError(err, c.config.Token))}
 		}
 		req.Header.Set("Content-Type", contentType)
 	} else {
 		// Use JSON for every other request
 		jsonData, marshalErr := json.Marshal(payload)
 		if marshalErr != nil {
-			return nil, fmt.Errorf("failed to marshal request: %w", marshalErr)
+			return nil, &requestBuildError{fmt.Errorf("failed to marshal request: %w", marshalErr)}
 		}
 
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(jsonData))
 		if err != nil {
-			return nil, fmt.Errorf("failed to create request: %w", scrub.TokenFromError(err, c.config.Token))
+			return nil, &requestBuildError{fmt.Errorf("failed to create request: %w", scrub.TokenFromError(err, c.config.Token))}
 		}
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -908,9 +916,28 @@ func (c *Client) parseMessage(resp *apiResponse) (*tg.Message, error) {
 	return &msg, nil
 }
 
-// isBreakerSuccess determines if an error should count as a circuit breaker failure.
-// Every error returned inside the breaker counts as a failure (an API error whose code is not 4xx, network,
-// request-build and response envelope errors, a TLS handshake timeout, the HTTP/2 response-header timeout), except a
+// requestBuildError marks an error made before the request is sent: the payload or the request URL does not build
+// (B-81). The breaker excludes it (isRequestBuildError). It holds the error that fmt.Errorf("<what failed>: %w", cause)
+// made, as before B-81: the text is made once, when the error is made, and one Unwrap reaches the cause.
+type requestBuildError struct{ err error }
+
+func (e *requestBuildError) Error() string { return e.err.Error() }
+func (e *requestBuildError) Unwrap() error { return errors.Unwrap(e.err) }
+
+// isRequestBuildError is the breaker's IsExcluded rule (B-81): an error made before the request is sent says nothing
+// about the Bot API, so gobreaker counts it neither as a success nor as a failure. gobreaker asks it before
+// isBreakerSuccess, so it wins also when the error holds a context error or a Telegram API error. Only the error that
+// doRequest returns itself is checked, not its chain: an error from the HTTP client that holds the build error of an
+// earlier request is not one.
+func isRequestBuildError(err error) bool {
+	_, ok := err.(*requestBuildError) //nolint:errorlint // only the top level: doRequest returns the marker itself
+	return ok
+}
+
+// isBreakerSuccess determines if an error should count as a circuit breaker failure. It is not asked about an error
+// that isRequestBuildError excludes (a request that was not built).
+// Every other error returned inside the breaker counts as a failure (an API error whose code is not 4xx, network
+// and response envelope errors, a TLS handshake timeout, the HTTP/2 response-header timeout), except a
 // Telegram API error with a 4xx code, including 429, and an error that matches context cancel or deadline (also the
 // dial timeout and the HTTP/1.1 response-header timeout) and holds no Telegram API error: an API error in the chain
 // decides first. The code is the decoded API error_code, not the HTTP status.
@@ -930,7 +957,7 @@ func isBreakerSuccess(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
-	// Every other error (network, request build, response, a TLS handshake timeout) → breaker failure
+	// Every other error (network, response, a TLS handshake timeout) → breaker failure
 	return false
 }
 

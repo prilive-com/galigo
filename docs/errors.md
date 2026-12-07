@@ -28,7 +28,7 @@ if errors.Is(err, tg.ErrBotBlocked) {
 | `ErrUnauthorized` | Invalid or revoked bot token (401) | **Critical alert** — rotate token immediately |
 | `ErrForbidden` | Bot lacks required permissions (403) | Log, skip action, verify bot permissions in chat settings |
 | `ErrNotFound` | Generic resource not found (404) | Log, investigate what resource is missing |
-| `ErrTooManyRequests` | Telegram rate limit hit (429) | galigo handles retry automatically; track frequency for alerting |
+| `ErrTooManyRequests` | Telegram rate limit hit (429) | `SendMessage` and `SendPhoto` retry a 429 reply within `MaxRetries` (after its `retry_after`, else the backoff wait), other methods return it; track frequency for alerting |
 
 ### Chat/User Errors
 
@@ -88,7 +88,9 @@ if err != nil {
         return nil // Not an error from our perspective
 
     case errors.Is(err, tg.ErrTooManyRequests):
-        // galigo already retried — this means we're still rate-limited
+        // The error matches the sentinel: usually a 429 reply (a caller's own error can hold it too);
+        // SendMessage/SendPhoto retry a 429 reply within MaxRetries
+        // (see "Retry Strategy" in docs/configuration.md)
         metrics.Increment("telegram.rate_limited")
         return err
 
@@ -125,7 +127,8 @@ if errors.As(err, &apiErr) {
 ```go
 var apiErr *tg.APIError
 if errors.As(err, &apiErr) && apiErr.IsRetryable() {
-    // galigo already retried, but you could queue for later
+    // The error holds a retryable Telegram API error; SendMessage/SendPhoto may already have retried it
+    // ("Retry Strategy" in docs/configuration.md); you could queue for later
     queue.Enqueue(message)
 }
 ```
@@ -144,7 +147,7 @@ if errors.As(err, &apiErr) && apiErr.IsRetryable() {
 
 ## Common Mistakes
 
-### Don't Retry 4xx Errors
+### Don't Wrap SendMessage in an Endless Retry Loop
 
 <!-- go-check: func(ctx context.Context, client *sender.Client, req sender.SendMessageRequest) error -->
 ```go
@@ -157,10 +160,12 @@ for {
     time.Sleep(time.Second)
 }
 
-// RIGHT — galigo already retries retryable errors
+// RIGHT — SendMessage and SendPhoto already retry retryable replies (see Retry Strategy in the README)
 msg, err := client.SendMessage(ctx, req)
 if err != nil {
-    // If we get here, the error is not retryable
+    // If we get here, the call failed: for example the error was not retryable, or the retries ran out
+    // (errors.Is(err, sender.ErrMaxRetries); a caller's own error, for example from a MarshalJSON, can also hold
+    // that sentinel)
     return err
 }
 return nil

@@ -88,7 +88,8 @@ if err != nil {
         return nil // Not an error from our perspective
 
     case errors.Is(err, tg.ErrTooManyRequests):
-        // A 429 (or a caller error that holds one); SendMessage/SendPhoto retry a 429 reply within MaxRetries
+        // The error matches the sentinel: usually a 429 reply (a caller's own error can hold it too);
+        // SendMessage/SendPhoto retry a 429 reply within MaxRetries
         // (see "Retry Strategy" in docs/configuration.md)
         metrics.Increment("telegram.rate_limited")
         return err
@@ -146,7 +147,7 @@ if errors.As(err, &apiErr) && apiErr.IsRetryable() {
 
 ## Common Mistakes
 
-### Don't Retry 4xx Errors
+### Don't Wrap SendMessage in an Endless Retry Loop
 
 <!-- go-check: func(ctx context.Context, client *sender.Client, req sender.SendMessageRequest) error -->
 ```go

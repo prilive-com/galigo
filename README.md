@@ -179,8 +179,8 @@ if err != nil {
     case errors.Is(err, tg.ErrBotBlocked):
         // User blocked the bot — remove from database
     case errors.Is(err, tg.ErrTooManyRequests):
-        // A 429 (or a caller error that holds one). SendMessage retries a 429 reply within MaxRetries
-        // (see Retry Strategy); consider backing off
+        // The error matches the sentinel: usually a 429 reply (a caller's own error can hold it too).
+        // SendMessage retries a 429 reply within MaxRetries (see Retry Strategy); consider backing off
     case errors.Is(err, tg.ErrMessageNotFound):
         // Message was deleted — update local state
     case errors.Is(err, tg.ErrCircuitOpen):
@@ -296,9 +296,9 @@ Respects Telegram's limits automatically:
 - With the default sleeper a wait ends early when the context ends, and the call then returns the context's error. A sleeper set with `sender.WithSleeper` gets the same wait, and its error is returned as it is
 - At most `MaxRetries` retries (default 3); then the last error is returned wrapped in `sender.ErrMaxRetries`
 - The first rule that matches decides:
-  1. A request that was not built (for example your `MarshalJSON` failed) is not retried, whatever its error holds. An error that comes back from the HTTP client (for example an upload reader that fails while the request body is sent) is a sent request: the rules below decide it
-  2. An error that matches context cancel or deadline, or `tg.ErrCircuitOpen`: not retried. This includes your context's deadline, `RequestTimeout`, the default client's dial timeout, and its response-header timeout over HTTP/1.1 (their errors match `context.DeadlineExceeded`)
-  3. If the first network error in the error chain is a timeout that rule 2 did not match (for example the default client's TLS handshake timeout): retried. Any other network error does not decide: the next rule does
+  1. A request that was not built (for example your `MarshalJSON` failed) is not retried, whatever its error holds. Once the request is handed to the HTTP client, the rules below decide its error, also when it did not reach Telegram (for example an unknown URL scheme, or an upload reader that fails while the request body is sent)
+  2. An error that matches context cancel or deadline, or `tg.ErrCircuitOpen`: not retried. This includes your context's deadline, `RequestTimeout`, the default client's dial timeout, and its response-header timeout over HTTP/1.1 (their errors match `context.DeadlineExceeded`; over HTTP/2 that timeout does not match, so rule 3 retries it)
+  3. If the first network error in the error chain is a timeout that rule 2 did not match (for example the default client's TLS handshake timeout, or its response-header timeout over HTTP/2): retried. Any other network error does not decide: the next rule does
   4. The first Telegram API error in the error chain decides: retried for the code 429 or 500 to 504
   5. Anything else: not retried
 

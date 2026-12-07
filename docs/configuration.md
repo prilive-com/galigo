@@ -39,10 +39,11 @@ galigo uses [sony/gobreaker](https://github.com/sony/gobreaker) for circuit brea
 
 | Parameter | Value |
 |-----------|-------|
-| Failure threshold | 50% of requests in 60s window (minimum 3 requests) |
+| Failure threshold | 50% of the requests in a 60s window, not counting requests that were not built (minimum 3; a request still in progress counts) |
 | Half-open state | Allows 5 probe requests |
 | Recovery timeout | 30 seconds |
-| Trips on | Every other error returned inside the breaker: Telegram API errors with any code that is not 4xx (for example 5xx), network errors, request-build errors, response envelope errors (for example a body that is not JSON, whatever its HTTP status, or a body over the size limit), a TLS handshake timeout, and the response-header timeout over HTTP/2 |
+| Not counted | A request that was not built: `failed to build request` (for example a field that does not encode, an `InputFile` with no file, a nil upload reader), `failed to marshal request`, `failed to create request` (the request URL does not parse, for example a bad `BaseURL` or a bot token with a control character). It is neither a success nor a failure, once it returns it is not counted in the threshold above, and in the half-open state it does not use up a probe request once it returns (while it is being built, it holds a slot like any request). This row wins over the two below, also when the error holds a context error or a Telegram API error. An error that comes back from the HTTP client (for example an unknown URL scheme, or an upload reader that fails while the request body is sent) is not in this row: the two rows below decide it |
+| Trips on | Every other error returned inside the breaker: Telegram API errors with any code that is not 4xx (for example 5xx), network errors, response envelope errors (for example a body that is not JSON, whatever its HTTP status, or a body over the size limit), a TLS handshake timeout, and the response-header timeout over HTTP/2 |
 | Does NOT trip on | Telegram API errors with a 4xx code, including 429 (prevents self-inflicted outages); any other error that matches context cancel or deadline (a Telegram API error in the error chain decides first): your context, `RequestTimeout`, the default client's 10 s dial timeout, and its 10 s response-header timeout over HTTP/1.1 only. A method's `result` is decoded after the breaker, so its decode error does not count |
 
 **Why Telegram API 4xx errors don't trip the breaker:** A 400 Bad Request or 403 Forbidden from the Bot API is a client error — your request was wrong, not the server. Tripping the breaker on 4xx would cause a self-inflicted outage when sending to blocked users or invalid chats.

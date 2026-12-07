@@ -59,7 +59,7 @@ galigo enforces Telegram's rate limits automatically.
 | Global | 30 req/s, burst 5 | ~30 req/s |
 | Per-chat (private) | 1 req/s, burst 3 | ~1 req/s (60/min) |
 | Per-chat (group) | 0.33 req/s, burst 2 | ~20 req/min |
-| 429 handling | Auto-reads `retry_after`, waits, retries | — |
+| 429 handling | `SendMessage` and `SendPhoto` retry, up to `MaxRetries` times; the wait is the reply's `retry_after`, or the backoff wait when it has none (other methods return the error) | — |
 
 **Per-chat limiters** are created on-demand and cleaned up after 10 minutes of inactivity to prevent memory leaks.
 
@@ -71,17 +71,20 @@ galigo enforces Telegram's rate limits automatically.
 
 | Parameter | Value |
 |-----------|-------|
-| Base wait | 500ms |
+| Base wait | 1 second |
 | Backoff factor | 2x (exponential) |
-| Sequence | 500ms → 1s → 2s → 4s → ... |
-| Maximum wait | 30 seconds |
-| Jitter | Cryptographic random (prevents thundering herd) |
-| Retries on | Network errors, 5xx responses, 429 (after retry_after) |
-| Does NOT retry | 4xx client errors (except 429) |
+| Sequence | 1s → 2s → 4s → ... |
+| Maximum wait | 30 seconds before jitter; a `retry_after` wait (the first Telegram API error in the chain has a positive `retry_after`, any code) is not capped |
+| Jitter | Cryptographic random, ±20% (prevents thundering herd); none on a `retry_after` wait. With the default sleeper a wait ends early when the context ends, and the call returns the context's error; a `WithSleeper` sleeper gets the same wait, and its error is returned as it is |
+| Retries | Only `SendMessage` and `SendPhoto` (also through `Bot.SendMessage`, `Bot.SendPhoto` and `Bot.SendPhotoFile`), at most `MaxRetries` times (default 3, `WithRetries`); then the last error is returned wrapped in `sender.ErrMaxRetries`. Other methods return the first error |
+| Does NOT retry | First, a request that was not built (for example your `MarshalJSON` failed), whatever its error holds; an error that comes back from the HTTP client (for example an upload reader that fails while the request body is sent) is a sent request and the rows below decide it. Then an error that matches context cancel or deadline, or `tg.ErrCircuitOpen`. This includes your context's deadline, `RequestTimeout`, the default client's dial timeout, and its response-header timeout over HTTP/1.1 (their errors match `context.DeadlineExceeded`) |
+| Retries on | Else, if the first network error in the error chain is a timeout that the row above did not match (for example the default client's TLS handshake timeout), it is retried (any other network error does not decide). Else the first Telegram API error in the error chain decides: the code 429 or 500 to 504 is retried (a positive `retry_after` sets the wait), any other code is not. Anything else is not retried |
 
-**retry_after parsing:** When Telegram returns 429 Too Many Requests, galigo reads `retry_after` from:
-1. JSON response body `parameters.retry_after` (primary)
-2. HTTP `Retry-After` header (fallback)
+**retry_after parsing:** When Telegram returns an error (usually 429 Too Many Requests), galigo reads `retry_after` from:
+1. JSON response body `parameters.retry_after` (primary), when it is positive
+2. HTTP `Retry-After` header (fallback), only when it is a positive whole number of seconds; another form, such as an HTTP date, is ignored
+
+When neither gives a value, the backoff wait is used.
 
 ## Thread Safety
 

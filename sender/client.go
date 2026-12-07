@@ -839,6 +839,11 @@ func withRetry[T any](c *Client, ctx context.Context, chatID tg.ChatID, fn func(
 }
 
 func isRetryable(err error) bool {
+	// A request that was not built (B-209) never reached Telegram: its error is not Telegram's answer or a network
+	// failure, so it is not retried, whatever its chain holds. Top-level only, as the breaker's IsExcluded (B-81).
+	if isRequestBuildError(err) {
+		return false
+	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return false
 	}
@@ -917,18 +922,19 @@ func (c *Client) parseMessage(resp *apiResponse) (*tg.Message, error) {
 }
 
 // requestBuildError marks an error made before the request is sent: the payload or the request URL does not build
-// (B-81). The breaker excludes it (isRequestBuildError). It holds the error that fmt.Errorf("<what failed>: %w", cause)
-// made, as before B-81: the text is made once, when the error is made, and one Unwrap reaches the cause.
+// (B-81). The breaker excludes it (isRequestBuildError), and withRetry does not retry it (B-209). It holds the error
+// that fmt.Errorf("<what failed>: %w", cause) made, as before B-81: the text is made once, when the error is made, and
+// one Unwrap reaches the cause.
 type requestBuildError struct{ err error }
 
 func (e *requestBuildError) Error() string { return e.err.Error() }
 func (e *requestBuildError) Unwrap() error { return errors.Unwrap(e.err) }
 
-// isRequestBuildError is the breaker's IsExcluded rule (B-81): an error made before the request is sent says nothing
-// about the Bot API, so gobreaker counts it neither as a success nor as a failure. gobreaker asks it before
-// isBreakerSuccess, so it wins also when the error holds a context error or a Telegram API error. Only the error that
-// doRequest returns itself is checked, not its chain: an error from the HTTP client that holds the build error of an
-// earlier request is not one.
+// isRequestBuildError is the breaker's IsExcluded rule (B-81) and the first check of isRetryable (B-209: such a
+// request is not retried): an error made before the request is sent says nothing about the Bot API, so gobreaker
+// counts it neither as a success nor as a failure. gobreaker asks it before isBreakerSuccess, so it wins also when the
+// error holds a context error or a Telegram API error. Only the error that doRequest returns itself is checked, not
+// its chain: an error from the HTTP client that holds the build error of an earlier request is not one.
 func isRequestBuildError(err error) bool {
 	_, ok := err.(*requestBuildError) //nolint:errorlint // only the top level: doRequest returns the marker itself
 	return ok

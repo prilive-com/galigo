@@ -13,7 +13,7 @@ galigo is designed for high-load environments where reliability matters. Unlike 
 ## Features
 
 - **Resilient** — Circuit breakers prevent cascading failures; the sender's does not trip on Telegram API errors with a 4xx code or on requests that were not built, and the webhook handler's ignores bad requests
-- **Respectful** — Smart rate limiting with per-chat and global limits; auto-handles 429 Retry-After
+- **Respectful** — Smart rate limiting with per-chat and global limits; `SendMessage` and `SendPhoto` retry a 429, up to `MaxRetries` times, after its `retry_after` (or the backoff wait when it has none)
 - **Secure** — fmt and slog redact the bot token, the webhook secret and the client and config types that hold them, and fmt and slog's text handler redact the payment `ProviderToken` of the invoice requests (JSON still sends it); errors from `http.NewRequestWithContext` and `http.Client.Do` are scrubbed of the token (some paths still print a secret: see [SECURITY.md](.github/SECURITY.md)); TLS 1.2+ enforced
 - **Broad** — most of the Telegram Bot API up to 10.4, including Stars, Gifts, Business, and Forum Topics
 - **Flexible** — Use the unified Bot type or import only `sender/` or `receiver/` packages
@@ -179,7 +179,8 @@ if err != nil {
     case errors.Is(err, tg.ErrBotBlocked):
         // User blocked the bot — remove from database
     case errors.Is(err, tg.ErrTooManyRequests):
-        // Rate limited — already retried, consider backing off
+        // A 429 (or a caller error that holds one). SendMessage retries a 429 reply within MaxRetries
+        // (see Retry Strategy); consider backing off
     case errors.Is(err, tg.ErrMessageNotFound):
         // Message was deleted — update local state
     case errors.Is(err, tg.ErrCircuitOpen):
@@ -284,15 +285,22 @@ Respects Telegram's limits automatically:
 
 - **Global:** 30 requests/second (configurable)
 - **Per-chat:** 1 request/second per chat (configurable)
-- **429 handling:** Reads `retry_after` from response, waits automatically
+- **429 handling:** `SendMessage` and `SendPhoto` retry a 429 reply, up to `MaxRetries` times; the wait is its `retry_after`, or the backoff wait when it has none (see Retry Strategy); other methods return the error
 
 ### Retry Strategy
 
-Transient failures are retried with exponential backoff:
+`SendMessage` and `SendPhoto` retry transient failures with exponential backoff, also when you call them through `Bot` (`Bot.SendMessage`, `Bot.SendPhoto`, `Bot.SendPhotoFile`); other methods do not retry:
 
-- Base wait: 500ms → 1s → 2s → 4s (capped at 30s)
-- Cryptographic jitter prevents thundering herd
-- Only retries network errors and 5xx responses
+- Default wait: 1s → 2s → 4s, capped at 30s, then ±20% cryptographic jitter (prevents thundering herd)
+- When another attempt will run and the first Telegram API error in the error chain has a positive `retry_after` (any code; usually a 429), the wait is exactly that long: no cap, no jitter. With no positive `retry_after` the default wait above is used
+- With the default sleeper a wait ends early when the context ends, and the call then returns the context's error. A sleeper set with `sender.WithSleeper` gets the same wait, and its error is returned as it is
+- At most `MaxRetries` retries (default 3); then the last error is returned wrapped in `sender.ErrMaxRetries`
+- The first rule that matches decides:
+  1. A request that was not built (for example your `MarshalJSON` failed) is not retried, whatever its error holds. An error that comes back from the HTTP client (for example an upload reader that fails while the request body is sent) is a sent request: the rules below decide it
+  2. An error that matches context cancel or deadline, or `tg.ErrCircuitOpen`: not retried. This includes your context's deadline, `RequestTimeout`, the default client's dial timeout, and its response-header timeout over HTTP/1.1 (their errors match `context.DeadlineExceeded`)
+  3. If the first network error in the error chain is a timeout that rule 2 did not match (for example the default client's TLS handshake timeout): retried. Any other network error does not decide: the next rule does
+  4. The first Telegram API error in the error chain decides: retried for the code 429 or 500 to 504
+  5. Anything else: not retried
 
 ## Testing
 

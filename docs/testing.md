@@ -560,7 +560,7 @@ Understanding which errors are returned in different scenarios:
 | Context cancelled during any wait | `context.Canceled` | `errors.Is(err, context.Canceled)` |
 | Context timeout elapsed | `context.DeadlineExceeded` | `errors.Is(err, context.DeadlineExceeded)` |
 | Telegram returned 429 | `sender.ErrTooManyRequests` | `errors.Is(err, sender.ErrTooManyRequests)` |
-| Circuit breaker is open | `sender.ErrCircuitOpen` | `errors.Is(err, sender.ErrCircuitOpen)` |
+| Circuit breaker refused the request (open, or half-open at its probe limit) | `sender.ErrCircuitOpen` | `errors.Is(err, sender.ErrCircuitOpen)` |
 | Max retries exhausted | `sender.ErrMaxRetries` | `errors.Is(err, sender.ErrMaxRetries)` |
 | Bot blocked by user | `sender.ErrBotBlocked` | `errors.Is(err, sender.ErrBotBlocked)` |
 | Chat not found | `sender.ErrChatNotFound` | `errors.Is(err, sender.ErrChatNotFound)` |

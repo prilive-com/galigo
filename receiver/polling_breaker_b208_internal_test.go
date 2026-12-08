@@ -95,6 +95,7 @@ type b208RT struct {
 	done    chan struct{} // closed by the cleanup
 	gateMu  sync.Once
 	log     *testutil.LogRecorder
+	logFrom int // the first log record enter's timeout label reads (set by the test goroutine; O-C3-03)
 
 	mu      sync.Mutex
 	calls   int
@@ -412,7 +413,7 @@ func (rt *b208RT) enter(t *testing.T, n int) {
 	case got := <-rt.entered:
 		require.Equal(t, n, got, "the transport call that started")
 	case <-time.After(b208Bound):
-		t.Fatalf("%s: transport call %d did not start within %v", b208Named(rt.log, 0), n, b208Bound)
+		t.Fatalf("%s: transport call %d did not start within %v", b208Named(rt.log, rt.logFrom), n, b208Bound)
 	}
 }
 
@@ -607,6 +608,7 @@ func b208ShutdownProbe(probe b208Step) func(*testing.T) {
 		b208Cycle(t, c, rt, 4)
 		require.Equal(t, gobreaker.StateHalfOpen, c.breaker.State(), "after the shutdown probe")
 		require.Equal(t, b208C{Req: 1, Excl: 1}, b208Of(c))
+		rt.logFrom = len(rt.log.Records()) // the label reads only the live probe's phase
 		ctx, cancel := rt.ctx()
 		require.NoError(t, c.Start(ctx))
 		rt.enter(t, 5)

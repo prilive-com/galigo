@@ -284,7 +284,7 @@ The polling client's breaker (`receiver.NewPollingClient`, settings from `receiv
 
 - Opens at 60% failures, minimum 3 counted requests in a `BreakerInterval` (2 min by default); half-open after `BreakerTimeout` (60 s)
 - A `getUpdates` transport error (the HTTP client's error, or an error while the body is read) that comes back after the context you gave to `Start` ended (cancel or deadline) is neither a success nor a failure, whatever its cause, so these shutdown errors cannot open it
-- Otherwise, an error that holds a Telegram API error (`*receiver.APIError`) with a 4xx code counts as a success (only a custom HTTP client can return one, from its transport or its `CheckRedirect`)
+- Otherwise, an error whose first Telegram API error (`*receiver.APIError`) in its chain has a 4xx code counts as a success (only a custom HTTP client can return one, from its transport or its `CheckRedirect`)
 - Every other error inside it counts as a failure: network errors, the HTTP client's own `Timeout`, a body over the size limit, and an HTTP status that is not 200 (a Telegram 4xx status too); an HTTP 200 reply with `ok: false` is read after the breaker, so it counts as a success
 - A breaker passed with `receiver.WithPollingCircuitBreaker` gets the errors unchanged and keeps its own rules
 

@@ -419,6 +419,22 @@ func TestB212ChatLimiterFirstHalfOpen(t *testing.T) {
 	}
 }
 
+// The same order at the probe limit (O-C3-04): the held probe of m used its chat's only token, so the next call of m
+// fails on its chat limiter before the breaker could refuse it; only the probe is sent.
+func TestB212ChatLimiterFirstProbeFull(t *testing.T) {
+	for _, m := range b212Methods[1:] {
+		t.Run(m.name, func(t *testing.T) {
+			rig := b212NewRig(t, m, true, true, append(b212HalfOpenOpts(), sender.WithPerChatRateLimit(0.001, 1))...)
+			b212OpenWith(t, b212Methods[0], rig.client) // two GetMe calls (no chat id) open it
+			err := b212Refused(t, rig, m)
+			assert.ErrorContains(t, err, "rate: Wait(n=1) would exceed context deadline")
+			assert.NotErrorIs(t, err, tg.ErrCircuitOpen)
+			assert.NotErrorIs(t, err, gobreaker.ErrTooManyRequests)
+			assert.Equal(t, 3, rig.server.CaptureCount(), "two GetMe and the probe, nothing more")
+		})
+	}
+}
+
 // A request that was not built, through callJSON (SendWidget), holding a sentinel: returned as before, as the
 // executeRequest build rows (O-C2-02).
 func TestB212BuildViaCallJSON(t *testing.T) {

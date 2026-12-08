@@ -11,7 +11,7 @@ galigo is not a passive library — it runs background goroutines and manages in
 │  ┌──────────────────────┐      ┌──────────────────────────┐    │
 │  │receiver.PollingClient│      │     sender.Client        │    │
 │  │  ┌────────────────┐  │      │  ┌────────────────────┐  │    │
-│  │  │ Poll goroutine │──┼──────┼─►│ Circuit Breaker    │  │    │
+│  │  │ Poll + breaker │  │      │  │ Circuit Breaker    │  │    │
 │  │  └───────┬────────┘  │      │  └────────────────────┘  │    │
 │  │          │           │      │  ┌────────────────────┐  │    │
 │  │          ▼           │      │  │ Global Rate Limit  │  │    │
@@ -36,7 +36,8 @@ galigo spawns background goroutines for:
 
 1. **Polling loop** — Continuously fetches updates from Telegram
 2. **Rate limiter timers** — Manages token bucket refills
-3. **Circuit breaker state** — Tracks failure rates and recovery
+
+The polling client and the sender each have their own circuit breaker. A breaker runs no goroutine: it changes state during calls.
 
 ### Starting the Bot
 

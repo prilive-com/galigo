@@ -12,7 +12,7 @@ galigo is designed for high-load environments where reliability matters. Unlike 
 
 ## Features
 
-- **Resilient** — Circuit breakers prevent cascading failures; the sender's does not trip on Telegram API errors with a 4xx code or on requests that were not built, and the webhook handler's ignores bad requests
+- **Resilient** — Circuit breakers prevent cascading failures; the sender's does not trip on Telegram API errors with a 4xx code or on requests that were not built, the polling client's does not count a `getUpdates` transport error that comes back after the context given to `Start` ended, and the webhook handler's ignores bad requests
 - **Respectful** — Smart rate limiting with per-chat and global limits; `SendMessage` and `SendPhoto` retry a 429, up to `MaxRetries` times, after its `retry_after` (or the backoff wait when it has none)
 - **Secure** — fmt and slog redact the bot token, the webhook secret and the client and config types that hold them, and fmt and slog's text handler redact the payment `ProviderToken` of the invoice requests (JSON still sends it); errors from `http.NewRequestWithContext` and `http.Client.Do` are scrubbed of the token (some paths still print a secret: see [SECURITY.md](.github/SECURITY.md)); TLS 1.2+ enforced
 - **Broad** — most of the Telegram Bot API up to 10.4, including Stars, Gifts, Business, and Forum Topics
@@ -272,13 +272,21 @@ poller.Start(ctx)
 
 ### Circuit Breaker
 
-Prevents cascading failures when Telegram is unavailable:
+Prevents cascading failures when Telegram is unavailable. The sender's breaker:
 
 - Opens after 50% failure rate (minimum 3 requests, not counting requests that were not built, in a 60s window)
 - Half-open state after 30s timeout
 - A request that was not built (for example its payload does not encode, an upload reader is nil, or the request URL does not parse) is neither a success nor a failure, also when its error holds a context error or a Telegram API error. An error that comes back from the HTTP client, or from reading the response (for example an unknown URL scheme, or an upload reader that fails while the request body is sent), is not in this rule: the rules below decide it
 - Telegram API errors with any code that is not 4xx (for example 5xx), network errors and response envelope errors trip the breaker (a Telegram API error in the error chain decides first); any other error that matches context cancel or deadline does not (your context, `RequestTimeout`, the default client's dial timeout, and its response-header timeout over HTTP/1.1 only; over HTTP/2 that timeout trips)
 - Telegram API errors with a 4xx code never trip — prevents self-inflicted outages
+
+The polling client's breaker (`receiver.NewPollingClient`, settings from `receiver.Config`):
+
+- Opens at 60% failures, minimum 3 counted requests in a `BreakerInterval` (2 min by default); half-open after `BreakerTimeout` (60 s)
+- A `getUpdates` transport error (the HTTP client's error, or an error while the body is read) that comes back after the context you gave to `Start` ended (cancel or deadline) is neither a success nor a failure, whatever its cause, so these shutdown errors cannot open it
+- Otherwise, an error whose first Telegram API error (`*receiver.APIError`) in its chain has a 4xx code counts as a success (only a custom HTTP client can return one, from its transport or its `CheckRedirect`)
+- Every other error inside it counts as a failure: network errors, the HTTP client's own `Timeout`, a body over the size limit, and an HTTP status that is not 200 (a Telegram 4xx status too); an HTTP 200 reply with `ok: false` is read after the breaker, so it counts as a success
+- A breaker passed with `receiver.WithPollingCircuitBreaker` gets the errors unchanged and keeps its own rules
 
 ### Rate Limiting
 

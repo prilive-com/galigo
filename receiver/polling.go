@@ -59,7 +59,8 @@ type PollingClient struct {
 	client *http.Client
 
 	// Circuit breaker
-	breaker *gobreaker.CircuitBreaker[[]byte]
+	breaker        *gobreaker.CircuitBreaker[[]byte]
+	defaultBreaker *gobreaker.CircuitBreaker[[]byte] // the breaker NewPollingClient made; only it gets the B-208 mark
 
 	// State
 	running           atomic.Bool
@@ -82,7 +83,10 @@ func WithPollingHTTPClient(client *http.Client) PollingOption {
 	}
 }
 
-// WithPollingCircuitBreaker sets a custom circuit breaker.
+// WithPollingCircuitBreaker sets a custom circuit breaker. It keeps its own rules and gets the errors of the work
+// inside the breaker (the HTTP request, the body read, the size and status checks) unchanged, as before B-208: the
+// default breaker's rule that a transport error after the context given to Start ended is not counted is not applied
+// to it. Apply the option before Start, or after Stop returns; never while the poll loop runs.
 func WithPollingCircuitBreaker(breaker *gobreaker.CircuitBreaker[[]byte]) PollingOption {
 	return func(c *PollingClient) {
 		c.breaker = breaker
@@ -203,10 +207,12 @@ func NewPollingClient(
 		Interval:    cfg.BreakerInterval,
 		Timeout:     cfg.BreakerTimeout,
 		ReadyToTrip: func(counts gobreaker.Counts) bool {
-			if counts.Requests < 3 {
+			// Only requests that are not excluded count (B-208); clamped as gobreaker's validRequests.
+			n := counts.Requests - min(counts.TotalExclusions, counts.Requests)
+			if n < 3 {
 				return false
 			}
-			failureRatio := float64(counts.TotalFailures) / float64(counts.Requests)
+			failureRatio := float64(counts.TotalFailures) / float64(n)
 			return failureRatio >= 0.6
 		},
 		IsSuccessful: func(err error) bool {
@@ -220,6 +226,7 @@ func NewPollingClient(
 			}
 			return false
 		},
+		IsExcluded: isPollStop,
 		OnStateChange: func(name string, from, to gobreaker.State) {
 			logger.Info("circuit breaker state changed",
 				"name", name,
@@ -229,6 +236,7 @@ func NewPollingClient(
 		},
 	})
 
+	c.defaultBreaker = c.breaker
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -681,10 +689,15 @@ func (c *PollingClient) fetchUpdates(ctx context.Context) (pollBatch, error) {
 		return pollBatch{}, &APIError{Description: "failed to create request", Err: scrub.TokenFromError(err, c.token)}
 	}
 
-	respBody, err := c.breaker.Execute(func() ([]byte, error) {
+	// A breaker given with WithPollingCircuitBreaker, also after NewPollingClient (while no loop runs), gets the errors
+	// unmarked (B-208). Read once, so the breaker that decides on the mark is the one that gets the error.
+	breaker := c.breaker
+	markStops := breaker == c.defaultBreaker
+	respBody, err := breaker.Execute(func() ([]byte, error) {
 		resp, doErr := c.client.Do(req)
 		if doErr != nil {
-			return nil, scrub.TokenFromError(doErr, c.token)
+			ended := markStops && ctxDone(ctx)
+			return nil, stopMark(ended, scrub.TokenFromError(doErr, c.token))
 		}
 		defer func() {
 			io.Copy(io.Discard, resp.Body)
@@ -695,7 +708,8 @@ func (c *PollingClient) fetchUpdates(ctx context.Context) (pollBatch, error) {
 		limitedReader := io.LimitReader(resp.Body, maxPollResponseSize+1)
 		body, readErr := io.ReadAll(limitedReader)
 		if readErr != nil {
-			return nil, scrub.TokenFromError(readErr, c.token)
+			ended := markStops && ctxDone(ctx)
+			return nil, stopMark(ended, scrub.TokenFromError(readErr, c.token))
 		}
 
 		if int64(len(body)) > maxPollResponseSize {
@@ -730,6 +744,38 @@ func (c *PollingClient) fetchUpdates(ctx context.Context) (pollBatch, error) {
 	}
 
 	return pollBatch{updates: response.Result}, nil
+}
+
+// pollStopError marks a getUpdates error that came after the context given to Start ended (B-208): a shutdown, not a
+// failure of Telegram. The default polling breaker excludes it; its text and chain are those of err.
+type pollStopError struct{ err error }
+
+func (e *pollStopError) Error() string { return e.err.Error() }
+func (e *pollStopError) Unwrap() error { return e.err }
+
+// isPollStop is the default polling breaker's IsExcluded rule. Only the top level counts: the request closure in
+// fetchUpdates returns the mark itself.
+func isPollStop(err error) bool {
+	_, ok := err.(*pollStopError) //nolint:errorlint // only the top level: the request closure returns the mark itself
+	return ok
+}
+
+// ctxDone reports whether ctx's Done channel is closed: the same check as pollLoop's (B-208).
+func ctxDone(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+// stopMark returns err marked as a pollStopError when ended, else err.
+func stopMark(ended bool, err error) error {
+	if ended {
+		return &pollStopError{err: err}
+	}
+	return err
 }
 
 func (c *PollingClient) calculateBackoff(attempt int32) time.Duration {

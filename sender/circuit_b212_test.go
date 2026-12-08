@@ -402,6 +402,46 @@ func TestB212ChatLimiterFirst(t *testing.T) {
 	}
 }
 
+// The same order in half-open (O-C2-03): with no probe in flight, a request still waits on its chat's limiter first, so
+// burst 0 fails before the breaker could admit it as a probe.
+func TestB212ChatLimiterFirstHalfOpen(t *testing.T) {
+	for _, m := range b212Methods[1:] {
+		t.Run(m.name, func(t *testing.T) {
+			rig := b212NewRig(t, m, false, true, append(b212HalfOpenOpts(), sender.WithPerChatRateLimit(1, 0))...)
+			b212OpenWith(t, b212Methods[0], rig.client) // two GetMe calls (no chat id) open it
+			time.Sleep(80 * time.Millisecond)           // longer than the 50 ms Timeout: open -> half-open
+			err := b212Call(m, rig.client, nil)
+			assert.ErrorContains(t, err, "rate: Wait(n=1) exceeds limiter's burst 0")
+			assert.NotErrorIs(t, err, tg.ErrCircuitOpen)
+			assert.NotErrorIs(t, err, gobreaker.ErrTooManyRequests)
+			assert.Equal(t, 2, rig.server.CaptureCount(), "nothing sent")
+		})
+	}
+}
+
+// A request that was not built, through callJSON (SendWidget), holding a sentinel: returned as before, as the
+// executeRequest build rows (O-C2-02).
+func TestB212BuildViaCallJSON(t *testing.T) {
+	m := b212Method{"sendwidget", "sendWidget", false, func(ctx context.Context, c *sender.Client, markup any) error {
+		_, err := c.SendWidget(ctx, sender.SendWidgetRequest{ChatID: testutil.TestChatID, HTML: "<b>b212</b>",
+			ReplyMarkup: markup})
+		return err
+	}, func(w http.ResponseWriter) { testutil.ReplyMessage(w, 7) }}
+	for _, s := range b212Sentinels {
+		for _, k := range b212Causes(s) {
+			t.Run(k.kind+"/"+s.Error(), func(t *testing.T) {
+				server := testutil.NewMockServer(t)
+				c := testutil.NewTestClient(t, server.BaseURL())
+				err := b212Call(m, c, b212Marshal{k.cause})
+				inner := "failed to build request: field reply_markup: JSON marshal: json: error calling MarshalJSON " +
+					"for type *sender_test.b212Marshal: " + k.cause.Error()
+				b212AssertAdmitted(t, m, k.kind, s, k.cause, err, inner, []string{"*sender.requestBuildError", "*fmt.wrapError", "*json.MarshalerError"})
+				assert.Equal(t, 0, server.CaptureCount(), "nothing sent")
+			})
+		}
+	}
+}
+
 // A refusal is not retried by SendMessage/SendPhoto (retries 3): no backoff wait and no request is added, open or
 // half-open (AC2). Two GetMe calls open the breaker, so no retry chain races the 50 ms half-open Timeout.
 func TestB212RefusedNotRetried(t *testing.T) {

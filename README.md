@@ -184,7 +184,8 @@ if err != nil {
     case errors.Is(err, tg.ErrMessageNotFound):
         // Message was deleted — update local state
     case errors.Is(err, tg.ErrCircuitOpen):
-        // Circuit breaker open — Telegram API may be down
+        // The circuit breaker refused the request (open, or half-open and full): nothing was sent.
+        // SendMessage/SendPhoto also return it for an error that holds a gobreaker error (see docs/errors.md)
     default:
         var apiErr *tg.APIError
         if errors.As(err, &apiErr) {
@@ -206,7 +207,7 @@ if err != nil {
 | `ErrTooManyRequests` | Rate limited (429) |
 | `ErrUnauthorized` | Invalid bot token |
 | `ErrForbidden` | Missing permissions |
-| `ErrCircuitOpen` | Circuit breaker tripped |
+| `ErrCircuitOpen` | The circuit breaker refused the request (open, or half-open and full); nothing was sent |
 | `ErrMaxRetries` | All retry attempts failed |
 
 ## Configuration

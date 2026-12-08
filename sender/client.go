@@ -609,7 +609,7 @@ func (c *Client) Acknowledge(ctx context.Context, cb *tg.CallbackQuery) error {
 // Internal methods
 
 func (c *Client) sendMessageOnce(ctx context.Context, req SendMessageRequest) (*tg.Message, error) {
-	resp, err := c.executeRequest(ctx, "sendMessage", req, extractChatID(req.ChatID))
+	resp, err := c.executeRaw(ctx, "sendMessage", req, extractChatID(req.ChatID))
 	if err != nil {
 		if errors.Is(err, gobreaker.ErrOpenState) || errors.Is(err, gobreaker.ErrTooManyRequests) {
 			return nil, fmt.Errorf("%w: %w", ErrCircuitOpen, err)
@@ -620,7 +620,7 @@ func (c *Client) sendMessageOnce(ctx context.Context, req SendMessageRequest) (*
 }
 
 func (c *Client) sendPhotoOnce(ctx context.Context, req SendPhotoRequest) (*tg.Message, error) {
-	resp, err := c.executeRequest(ctx, "sendPhoto", req, extractChatID(req.ChatID))
+	resp, err := c.executeRaw(ctx, "sendPhoto", req, extractChatID(req.ChatID))
 	if err != nil {
 		if errors.Is(err, gobreaker.ErrOpenState) || errors.Is(err, gobreaker.ErrTooManyRequests) {
 			return nil, fmt.Errorf("%w: %w", ErrCircuitOpen, err)
@@ -630,7 +630,24 @@ func (c *Client) sendPhotoOnce(ctx context.Context, req SendPhotoRequest) (*tg.M
 	return c.parseMessage(resp)
 }
 
+// executeRequest runs one request for every method except SendMessage and SendPhoto. When the breaker refuses the
+// request (open, or half-open at its probe limit), no request is sent and the error is tg.ErrCircuitOpen with
+// gobreaker's sentinel in the chain (B-212). Only a refusal is the sentinel itself: doRequest returns a
+// *requestBuildError, a fmt.Errorf("...: %w") wrapper, ErrResponseTooLarge or a *tg.APIError, and the limiters return
+// their own error or ctx.Err() (Canceled or DeadlineExceeded). Any other error is returned as it is, even if it holds
+// a sentinel.
 func (c *Client) executeRequest(ctx context.Context, method string, payload any, chatIDs ...string) (*apiResponse, error) {
+	resp, err := c.executeRaw(ctx, method, payload, chatIDs...)
+	if err == gobreaker.ErrOpenState || err == gobreaker.ErrTooManyRequests { //nolint:errorlint // identity: a refusal, not a cause
+		return nil, fmt.Errorf("%w: %w", ErrCircuitOpen, err)
+	}
+	return resp, err
+}
+
+// executeRaw waits on the rate limiters and runs the request through the breaker; a refusal is gobreaker's sentinel
+// as it is. sendMessageOnce and sendPhotoOnce use it and keep their own, older rule (any error that holds a sentinel
+// is wrapped in ErrCircuitOpen; B-217).
+func (c *Client) executeRaw(ctx context.Context, method string, payload any, chatIDs ...string) (*apiResponse, error) {
 	// Every request waits on the global limiter; a request with a chat id
 	// also waits on that chat's limiter first (B-51).
 	if len(chatIDs) > 0 && chatIDs[0] != "" {

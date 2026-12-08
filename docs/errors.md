@@ -55,7 +55,7 @@ if errors.Is(err, tg.ErrBotBlocked) {
 
 | Error | Meaning | Recommended Action |
 |-------|---------|-------------------|
-| `ErrCircuitOpen` | Circuit breaker is open | Service degraded — galigo will recover automatically after 30s |
+| `ErrCircuitOpen` | The circuit breaker refused the request: it is open, or half-open and its probe requests are in use. Every method returns it, with gobreaker's `ErrOpenState` (open) or `ErrTooManyRequests` (half-open) in the chain, and sends nothing. `SendMessage` and `SendPhoto` also return it for any other error that holds one of those two gobreaker errors. An error of your own (for example from your `http.Client` transport or your `MarshalJSON`) that already matches `ErrCircuitOpen` is returned as it is | Service degraded — the breaker lets a probe request through after its `Timeout` (30 s in `sender.DefaultCircuitBreakerSettings`; set it with `sender.WithCircuitBreakerSettings`) |
 | `ErrMaxRetries` | All retry attempts exhausted | Log failure, increment error counter, alert if sustained |
 | `ErrRateLimited` | Defined for compatibility; the local limiter does not return it | A local limiter refusal returns the `rate` package's error or the context's error (`ctx.Err()`) |
 | `ErrResponseTooLarge` | Response exceeded size limit | Log, investigate large response |
@@ -95,7 +95,7 @@ if err != nil {
         return err
 
     case errors.Is(err, tg.ErrCircuitOpen):
-        // Telegram API is having issues
+        // The circuit breaker refused the request (recent failures opened it): nothing was sent
         metrics.Increment("telegram.circuit_open")
         return ErrServiceDegraded
 

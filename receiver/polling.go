@@ -83,9 +83,10 @@ func WithPollingHTTPClient(client *http.Client) PollingOption {
 	}
 }
 
-// WithPollingCircuitBreaker sets a custom circuit breaker. It keeps its own rules and gets every getUpdates error
-// unchanged: the default breaker's rule that a request ended by the context given to Start is not counted (B-208) is
-// not applied to it. Apply the option before Start, or after Stop returns; never while the poll loop runs.
+// WithPollingCircuitBreaker sets a custom circuit breaker. It keeps its own rules and gets the errors of the work
+// inside the breaker (the HTTP request, the body read, the size and status checks) unchanged, as before B-208: the
+// default breaker's rule that a transport error after the context given to Start ended is not counted is not applied
+// to it. Apply the option before Start, or after Stop returns; never while the poll loop runs.
 func WithPollingCircuitBreaker(breaker *gobreaker.CircuitBreaker[[]byte]) PollingOption {
 	return func(c *PollingClient) {
 		c.breaker = breaker

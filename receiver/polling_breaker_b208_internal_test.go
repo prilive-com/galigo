@@ -374,22 +374,30 @@ func (b *b208Body) Read([]byte) (int, error) {
 func (*b208Body) Close() error { return nil }
 
 // b208Named names a test-side timeout: "refused" only when a "fetch updates failed" record from index from on holds
-// gobreaker.ErrOpenState, else "fixture timeout" (not a red).
+// gobreaker.ErrOpenState (or gobreaker.ErrTooManyRequests: a half-open breaker with no free probe slot, I8/I8c), else
+// "fixture timeout" (not a red).
 func b208Named(lg *testutil.LogRecorder, from int) string {
-	if lg != nil && b208Refused(lg, from) {
+	switch {
+	case lg != nil && b208Refused(lg, from):
 		return "refused (ErrOpenState recorded)"
+	case lg != nil && b208RefusedBy(lg, from, gobreaker.ErrTooManyRequests):
+		return "refused (ErrTooManyRequests recorded)"
 	}
 	return "fixture timeout"
 }
 
 func b208Refused(lg *testutil.LogRecorder, from int) bool {
+	return b208RefusedBy(lg, from, gobreaker.ErrOpenState)
+}
+
+func b208RefusedBy(lg *testutil.LogRecorder, from int, target error) bool {
 	recs := lg.Records()
 	for _, r := range recs[min(from, len(recs)):] {
 		if r.Message != "fetch updates failed" {
 			continue
 		}
 		for _, a := range r.Attrs {
-			if err, ok := a.Value.Any().(error); ok && a.Key == "error" && errors.Is(err, gobreaker.ErrOpenState) {
+			if err, ok := a.Value.Any().(error); ok && a.Key == "error" && errors.Is(err, target) {
 				return true
 			}
 		}
@@ -593,7 +601,8 @@ func b208NilErr(step b208Step) func(*testing.T) {
 // live probe on the same breaker reaches the transport, and its success closes the breaker (O-C1-03).
 func b208ShutdownProbe(probe b208Step) func(*testing.T) {
 	return func(t *testing.T) {
-		c, rt := b208New(t, b208Opt{edit: b208MaxReq(1)}, b208NetErr, b208NetErr, b208NetErr, probe, b208Updates)
+		c, rt := b208New(t, b208Opt{edit: b208MaxReq(1), log: testutil.NewLogRecorder()},
+			b208NetErr, b208NetErr, b208NetErr, probe, b208Updates)
 		b208HalfOpen(t, c, rt)
 		b208Cycle(t, c, rt, 4)
 		require.Equal(t, gobreaker.StateHalfOpen, c.breaker.State(), "after the shutdown probe")

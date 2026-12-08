@@ -93,7 +93,6 @@ type b208RT struct {
 	entered chan int      // unbuffered; nil: no entry signal (the row calls fetchUpdates itself)
 	gate    chan struct{} // closed by open or the cleanup
 	done    chan struct{} // closed by the cleanup
-	once    sync.Once
 	gateMu  sync.Once
 	log     *testutil.LogRecorder
 
@@ -136,7 +135,7 @@ func b208New(t *testing.T, o b208Opt, script ...b208Step) (*PollingClient, *b208
 	}, o.opts...)
 	c := NewPollingClient(tg.SecretToken("1:fake"), make(chan tg.Update, 4), slog.New(h), cfg, opts...)
 	t.Cleanup(func() {
-		rt.once.Do(func() { close(rt.done) })
+		close(rt.done)
 		rt.open()
 		rt.mu.Lock()
 		cancels := slices.Clone(rt.cancels)
@@ -185,10 +184,14 @@ func (rt *b208RT) endCtx(kind string) (context.Context, func()) {
 	}
 }
 
+// setPath records how call n ended. The first outcome stays: a later read of the same body (fetchUpdates drains it
+// after a read error) does not overwrite it (O-C1-07).
 func (rt *b208RT) setPath(n int, p string) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	rt.paths[n-1] = p
+	if rt.paths[n-1] == "entered" {
+		rt.paths[n-1] = p
+	}
 }
 
 func (rt *b208RT) count() int {
@@ -586,14 +589,22 @@ func b208NilErr(step b208Step) func(*testing.T) {
 	}
 }
 
-// b208ShutdownProbe (I8, I8c): in half-open (one slot) a shutdown probe leaves it half-open and frees its slot.
+// b208ShutdownProbe (I8, I8c): in half-open (one slot) a shutdown probe leaves it half-open and frees its slot: the next
+// live probe on the same breaker reaches the transport, and its success closes the breaker (O-C1-03).
 func b208ShutdownProbe(probe b208Step) func(*testing.T) {
 	return func(t *testing.T) {
-		c, rt := b208New(t, b208Opt{edit: b208MaxReq(1)}, b208NetErr, b208NetErr, b208NetErr, probe)
+		c, rt := b208New(t, b208Opt{edit: b208MaxReq(1)}, b208NetErr, b208NetErr, b208NetErr, probe, b208Updates)
 		b208HalfOpen(t, c, rt)
 		b208Cycle(t, c, rt, 4)
 		require.Equal(t, gobreaker.StateHalfOpen, c.breaker.State(), "after the shutdown probe")
 		require.Equal(t, b208C{Req: 1, Excl: 1}, b208Of(c))
+		ctx, cancel := rt.ctx()
+		require.NoError(t, c.Start(ctx))
+		rt.enter(t, 5)
+		rt.enter(t, 6)
+		require.Equal(t, gobreaker.StateClosed, c.breaker.State(), "after the live probe on the freed slot")
+		cancel()
+		b208Stop(t, c)
 	}
 }
 
@@ -637,7 +648,8 @@ func b208Trip(shut int, live []b208Step, openAt int) func(*testing.T) {
 
 func b208Rep(step b208Step, n int) []b208Step { return slices.Repeat([]b208Step{step}, n) }
 
-// b208Custom is a breaker given with WithPollingCircuitBreaker; its IsSuccessful records each error.
+// b208Custom is a breaker given with WithPollingCircuitBreaker; its IsSuccessful records each error. It has the default
+// breaker's name, so a check by name in place of identity fails I13 (A-C1-05).
 type b208Custom struct {
 	mu   sync.Mutex
 	errs []error
@@ -646,7 +658,7 @@ type b208Custom struct {
 
 func b208NewCustom() *b208Custom {
 	r := &b208Custom{}
-	r.cb = gobreaker.NewCircuitBreaker[[]byte](gobreaker.Settings{Name: "b208-custom", IsSuccessful: func(err error) bool {
+	r.cb = gobreaker.NewCircuitBreaker[[]byte](gobreaker.Settings{Name: "galigo-polling", IsSuccessful: func(err error) bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.errs = append(r.errs, err)

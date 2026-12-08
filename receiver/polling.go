@@ -752,10 +752,10 @@ type pollStopError struct{ err error }
 func (e *pollStopError) Error() string { return e.err.Error() }
 func (e *pollStopError) Unwrap() error { return e.err }
 
-// isPollStop is the default polling breaker's IsExcluded rule. Only the top level counts: fetchUpdates returns the mark
-// itself.
+// isPollStop is the default polling breaker's IsExcluded rule. Only the top level counts: the request closure in
+// fetchUpdates returns the mark itself.
 func isPollStop(err error) bool {
-	_, ok := err.(*pollStopError) //nolint:errorlint // only the top level: fetchUpdates returns the mark itself
+	_, ok := err.(*pollStopError) //nolint:errorlint // only the top level: the request closure returns the mark itself
 	return ok
 }
 

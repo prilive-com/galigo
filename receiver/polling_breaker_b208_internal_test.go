@@ -661,12 +661,13 @@ func (r *b208Custom) check(t *testing.T, paths ...string) {
 	r.mu.Lock()
 	errs := slices.Clone(r.errs)
 	r.mu.Unlock()
-	assert.Equal(t, uint32(len(paths)), r.cb.Counts().TotalFailures, "custom failures")
+	assert.EqualValues(t, len(paths), r.cb.Counts().TotalFailures, "custom failures")
 	if !assert.Len(t, errs, len(paths)) {
 		return
 	}
-	for i, e := range errs {
-		if paths[i] == "body" {
+	for i, p := range paths {
+		e := errs[i]
+		if p == "body" {
 			assert.Same(t, context.Canceled, e, "body path: %T %v", e, e)
 			continue
 		}

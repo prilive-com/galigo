@@ -29,7 +29,7 @@ const (
 	b51Refused  = "rate: Wait(n=1) would exceed context deadline"
 )
 
-// b51Class is one input class of executeRequest's chat id (none, "", nil, a real chat).
+// b51Class is one input class of the chat id that a request passes to the per-chat limiter (none, "", nil, a real chat).
 type b51Class struct {
 	name string
 	call func(context.Context, *sender.Client) error

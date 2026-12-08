@@ -146,8 +146,8 @@ func TestB65H_BackdropsNoChatLimit(t *testing.T) {
 	assert.Equal(t, 2, server.CaptureCount())
 }
 
-// S-breaker: the getter goes through the circuit breaker: after two 500s the third call is gobreaker's ErrOpenState
-// with no request (O-T2-06; A-T3-01: callJSON returns the breaker error as it is, as sender/ratelimit_b51_test.go R12).
+// S-breaker: the getter goes through the circuit breaker: after two 500s the third call is refused: it matches
+// gobreaker's ErrOpenState and sends no request (O-T2-06; as sender/ratelimit_b51_test.go R12).
 func TestB65H_BackdropsBreaker(t *testing.T) {
 	server := testutil.NewMockServer(t)
 	server.On(b65hPath, func(w http.ResponseWriter, _ *http.Request) {

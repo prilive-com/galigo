@@ -55,7 +55,7 @@ if errors.Is(err, tg.ErrBotBlocked) {
 
 | Error | Meaning | Recommended Action |
 |-------|---------|-------------------|
-| `ErrCircuitOpen` | The circuit breaker refused the request: it is open, or half-open and its probe requests are in use. Every method returns it, with gobreaker's `ErrOpenState` (open) or `ErrTooManyRequests` (half-open) in the chain, and sends nothing. `SendMessage` and `SendPhoto` also return it for any other error that holds one of those two gobreaker errors. An error of your own (for example from your `http.Client` transport or your `MarshalJSON`) that already matches `ErrCircuitOpen` is returned as it is | Service degraded — the breaker lets a probe request through after its `Timeout` (30 s in `sender.DefaultCircuitBreakerSettings`; set it with `sender.WithCircuitBreakerSettings`) |
+| `ErrCircuitOpen` | The circuit breaker refused the request: it is open, or half-open and at its probe limit (probes that already finished count too). Every method returns it, with gobreaker's `ErrOpenState` (open) or `ErrTooManyRequests` (half-open) in the chain. The refused attempt sends nothing; `SendMessage` and `SendPhoto` may have sent earlier attempts before a retry was refused. `SendMessage` and `SendPhoto` also return it when an attempt's error holds one of those two gobreaker errors (B-217). galigo adds no `ErrCircuitOpen` to any other error, but an error of your own (for example from your `http.Client` transport or your `MarshalJSON`) that already matches it still matches | Service degraded — the breaker lets a probe request through after its `Timeout` (30 s in `sender.DefaultCircuitBreakerSettings`; set it with `sender.WithCircuitBreakerSettings`) |
 | `ErrMaxRetries` | All retry attempts exhausted | Log failure, increment error counter, alert if sustained |
 | `ErrRateLimited` | Defined for compatibility; the local limiter does not return it | A local limiter refusal returns the `rate` package's error or the context's error (`ctx.Err()`) |
 | `ErrResponseTooLarge` | Response exceeded size limit | Log, investigate large response |
@@ -95,7 +95,7 @@ if err != nil {
         return err
 
     case errors.Is(err, tg.ErrCircuitOpen):
-        // The circuit breaker refused the request (recent failures opened it): nothing was sent
+        // The circuit breaker refused the request (recent failures opened it); see the table above for other matches
         metrics.Increment("telegram.circuit_open")
         return ErrServiceDegraded
 

@@ -137,8 +137,8 @@ func b212NewRig(t *testing.T, m b212Method, hold, viaGetMe bool, opts ...sender.
 	return &b212Rig{server: server, client: c, entered: entered, release: rel}
 }
 
-// b212LongOpenSettings: MaxRequests 1, two consecutive failures open it, and it stays open for a minute (no pause in
-// a test run can move it to half-open).
+// b212LongOpenSettings: MaxRequests 1, two consecutive failures open it, and it stays open for a minute (a pause
+// shorter than a minute cannot move it to half-open).
 func b212LongOpenSettings() sender.Option {
 	settings := testutil.CircuitBreakerAggressiveTrip()
 	settings.Timeout = time.Minute
@@ -452,6 +452,10 @@ func TestB212RefusedNotRetried(t *testing.T) {
 				} else {
 					assert.ErrorIs(t, err, gobreaker.ErrOpenState, "%v", err)
 				}
+				// The bucket is now empty: the refused call took its own global token too (the limiters are waited on
+				// before the breaker is asked, AC4; A-C1-01).
+				err = b212Call(b212Methods[0], rig.client, nil)
+				assert.ErrorContains(t, err, "rate: Wait(n=1) would exceed context deadline", "the refused call took a token")
 			})
 		}
 	}

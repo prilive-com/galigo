@@ -20,9 +20,10 @@ const api101bGetMe = `{"id":1000000101,"is_bot":true,"first_name":"Test Bot","us
 	`"has_topics_enabled":false,"allows_users_to_create_topics":false,"can_manage_bots":false,` +
 	`"supports_join_request_queries":false}`
 
-// T-tg-1: User.supports_join_request_queries decodes (false as fetched, true when set) and encodes only when true.
+// T-tg-1: supports_join_request_queries decodes (false as fetched, true when set). B-143c: it moved from User to
+// BotFullInfo (Bot API 10.5), where it is a required key, so it is always encoded (it was encoded only when true).
 func TestAPI101B_UserSupportsJoinRequestQueries(t *testing.T) {
-	var asFetched tg.User
+	var asFetched tg.BotFullInfo
 	require.NoError(t, json.Unmarshal([]byte(api101bGetMe), &asFetched))
 	assert.False(t, asFetched.SupportsJoinRequestQueries)
 
@@ -31,7 +32,7 @@ func TestAPI101B_UserSupportsJoinRequestQueries(t *testing.T) {
 	m["supports_join_request_queries"] = true
 	b, err := json.Marshal(m)
 	require.NoError(t, err)
-	var on tg.User
+	var on tg.BotFullInfo
 	require.NoError(t, json.Unmarshal(b, &on))
 	assert.True(t, on.SupportsJoinRequestQueries)
 	other := on
@@ -43,17 +44,18 @@ func TestAPI101B_UserSupportsJoinRequestQueries(t *testing.T) {
 	assert.Contains(t, string(enc), `"supports_join_request_queries":true`)
 	enc, err = json.Marshal(asFetched)
 	require.NoError(t, err)
-	assert.NotContains(t, string(enc), `supports_join_request_queries`)
+	assert.Contains(t, string(enc), `"supports_join_request_queries":false`)
 }
 
-// T-tg-3: today's getMe reply, without the three keys galigo still does not model, decodes strictly into tg.User.
+// T-tg-3: today's getMe reply decodes strictly. B-143c: into tg.BotFullInfo (Bot API 10.5), which models every key,
+// so no key is deleted first.
 func TestAPI101B_StrictDecodeGetMe(t *testing.T) {
-	b := api96Sub(t, api101bGetMe, nil, "can_connect_to_business", "has_main_web_app", "has_topics_enabled")
+	b := api96Sub(t, api101bGetMe, nil)
 	var m map[string]any
 	require.NoError(t, json.Unmarshal(b, &m))
-	require.Len(t, m, 11, "the reply's other 11 keys stay")
+	require.Len(t, m, 14, "all 14 keys of the reply stay")
 	require.Contains(t, m, "supports_join_request_queries")
-	var u tg.User
+	var u tg.BotFullInfo
 	require.NoError(t, api96Strict(t, b, &u))
 }
 

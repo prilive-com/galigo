@@ -296,7 +296,7 @@ func TestResultDecodeScrubbed(t *testing.T) {
 			_, err := c.EditMessageText(ctx, sender.EditMessageTextRequest{ChatID: chat, MessageID: 1, Text: "x"})
 			return err
 		}, "editMessageText", "failed to parse message: " + num("Message.message_id of type int"), num("Message.message_id of type int"), true, chainNum, ""},
-		{"getMe", `{"id":` + b71Big + `}`, func(c *sender.Client) error { _, err := c.GetMe(ctx); return err }, "getMe", num("User.id of type int64"), "", true, chainNum, ""},
+		{"getMe", `{"id":` + b71Big + `}`, func(c *sender.Client) error { _, err := c.GetMe(ctx); return err }, "getMe", num("BotFullInfo.id of type int64"), "", true, chainNum, ""},
 		{"sendMediaGroup", `[{"message_id":` + b71Big + `}]`, func(c *sender.Client) error {
 			_, err := c.SendMediaGroup(ctx, sender.SendMediaGroupRequest{ChatID: chat, Media: []sender.InputFile{sender.FromFileID("a").WithMediaType("photo"), sender.FromFileID("b").WithMediaType("photo")}})
 			return err

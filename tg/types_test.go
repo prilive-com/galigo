@@ -146,9 +146,10 @@ func TestUserProfileAudios_Unmarshal(t *testing.T) {
 	assert.Equal(t, "aud1", upa.Audios[0].FileID)
 }
 
+// B-143c: allows_users_to_create_topics is a getMe-only field, so it moved from User to BotFullInfo (Bot API 10.5).
 func TestUser_AllowsUsersToCreateTopics(t *testing.T) {
 	raw := `{"id":1,"is_bot":true,"first_name":"Bot","allows_users_to_create_topics":true}`
-	var u tg.User
+	var u tg.BotFullInfo
 	require.NoError(t, json.Unmarshal([]byte(raw), &u))
 	assert.True(t, u.AllowsUsersToCreateTopics)
 }

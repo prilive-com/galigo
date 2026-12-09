@@ -174,17 +174,18 @@ func TestAPI96_DecodeLivePollMessages(t *testing.T) {
 	})
 }
 
-// T-tg-5: getMe decodes can_manage_bots, both false (live) and true (synthetic copy).
+// T-tg-5: getMe decodes can_manage_bots, both false (live) and true (synthetic copy). B-143c: the getMe result is
+// BotFullInfo since Bot API 10.5.
 func TestAPI96_DecodeGetMeCanManageBots(t *testing.T) {
-	base := tg.User{ID: testutil.TestBotID, IsBot: true, FirstName: "Test Bot", Username: testutil.TestBotUsername, CanJoinGroups: true}
+	base := tg.BotFullInfo{ID: testutil.TestBotID, IsBot: true, FirstName: "Test Bot", Username: testutil.TestBotUsername, CanJoinGroups: true}
 
-	assert.Equal(t, base, api96Decode[tg.User](t, api96Probe01), "live can_manage_bots:false")
+	assert.Equal(t, base, api96Decode[tg.BotFullInfo](t, api96Probe01), "live can_manage_bots:false")
 
 	withTrue := strings.Replace(api96Probe01, `"can_manage_bots":false`, `"can_manage_bots":true`, 1)
 	require.NotEqual(t, api96Probe01, withTrue)
 	want := base
 	want.CanManageBots = true
-	assert.Equal(t, want, api96Decode[tg.User](t, withTrue), "synthetic can_manage_bots:true")
+	assert.Equal(t, want, api96Decode[tg.BotFullInfo](t, withTrue), "synthetic can_manage_bots:true")
 }
 
 // T-tg-6: Message.managed_bot_created decodes to the whole ManagedBotCreated.
@@ -311,15 +312,15 @@ func TestAPI96_StrictDecode(t *testing.T) {
 	// longer deleted before the strict decode.
 	// API100C: members_only is modelled since 10.0 part c (tg.Poll.MembersOnly), so it is no longer deleted
 	// from the poll probes below.
-	// API101B T-tg-2: supports_join_request_queries is modelled since 10.1 part b
-	// (tg.User.SupportsJoinRequestQueries), so it is no longer deleted before the strict decode.
-	getMeUnmodelled := []string{"can_connect_to_business", "has_main_web_app", "has_topics_enabled"}
+	// API101B T-tg-2: supports_join_request_queries is modelled since 10.1 part b, so it is no longer deleted before the
+	// strict decode.
+	// B-143c: the getMe probe decodes into tg.BotFullInfo (Bot API 10.5), which models every key, so none is deleted.
 	rows := []struct {
 		name string
 		b    []byte
 		v    any
 	}{
-		{"User getMe (probe 01)", api96Sub(t, api96Probe01, nil, getMeUnmodelled...), &tg.User{}},
+		{"User getMe (probe 01)", api96Sub(t, api96Probe01, nil), &tg.BotFullInfo{}},
 		{"Poll quiz (probe 02)", api96Sub(t, api96Probe02, []any{"poll"}), &tg.Poll{}},
 		{"Poll quiz multi (probe 04)", api96Sub(t, api96Probe04, []any{"poll"}), &tg.Poll{}},
 		{"Poll regular (probe 05)", api96Sub(t, api96Probe05, []any{"poll"}), &tg.Poll{}},
@@ -395,7 +396,7 @@ func TestAPI96_RoundTripKeys(t *testing.T) {
 		{"Update managed_bot (synthetic)", api96ManagedUpdate, nil, into(func() any { return &tg.Update{} }),
 			[]string{"managed_bot"}},
 		{"User can_manage_bots (synthetic true)", strings.Replace(api96Probe01, `"can_manage_bots":false`, `"can_manage_bots":true`, 1),
-			nil, into(func() any { return &tg.User{} }), []string{"can_manage_bots"}},
+			nil, into(func() any { return &tg.BotFullInfo{} }), []string{"can_manage_bots"}},
 		{"Message reply_to_poll_option_id (probe 06)", api96Probe06, nil, into(func() any { return &tg.Message{} }),
 			[]string{"reply_to_poll_option_id"}},
 	}

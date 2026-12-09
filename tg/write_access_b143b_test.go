@@ -86,6 +86,7 @@ func TestB143b_WriteAccessAllowedDecode(t *testing.T) {
 			if tc.set == "Inviter" {
 				inv := w.FieldByName("Inviter")
 				require.Equal(t, reflect.Pointer, inv.Kind(), "Inviter is a pointer")
+				require.False(t, inv.IsNil(), "Inviter decoded")
 				assert.Equal(t, tg.User{ID: 5, FirstName: "I"}, inv.Elem().Interface())
 			}
 		})

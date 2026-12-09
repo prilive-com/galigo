@@ -70,17 +70,18 @@ func b143bReq(t *testing.T, kv ...string) sender.SetMySettingsRequest {
 	require.Zero(t, len(kv)%2, "pairs")
 	var req sender.SetMySettingsRequest
 	rv := reflect.ValueOf(&req).Elem()
-	for i := 0; i < len(kv); i += 2 {
+	for i := 1; i < len(kv); i += 2 {
+		key, val := kv[i-1], kv[i]
 		var field string
 		for _, p := range b143bSpec {
-			if p.key == kv[i] {
+			if p.key == key {
 				field = p.field
 			}
 		}
-		require.NotEmpty(t, field, "key %s is not in the spec table", kv[i])
+		require.NotEmpty(t, field, "key %s is not in the spec table", key)
 		f := rv.FieldByName(field)
 		require.True(t, f.IsValid(), "SetMySettingsRequest has no field %s", field)
-		require.NoError(t, json.Unmarshal([]byte(kv[i+1]), f.Addr().Interface()), "%s = %s", field, kv[i+1])
+		require.NoError(t, json.Unmarshal([]byte(val), f.Addr().Interface()), "%s = %s", field, val)
 	}
 	return req
 }
@@ -88,11 +89,13 @@ func b143bReq(t *testing.T, kv ...string) sender.SetMySettingsRequest {
 // b143bWant is the body expected for key/JSON-value pairs.
 func b143bWant(t *testing.T, kv ...string) map[string]any {
 	t.Helper()
+	require.Zero(t, len(kv)%2, "pairs")
 	m := map[string]any{}
-	for i := 0; i < len(kv); i += 2 {
+	for i := 1; i < len(kv); i += 2 {
+		key, val := kv[i-1], kv[i]
 		var v any
-		require.NoError(t, json.Unmarshal([]byte(kv[i+1]), &v))
-		m[kv[i]] = v
+		require.NoError(t, json.Unmarshal([]byte(val), &v))
+		m[key] = v
 	}
 	return m
 }

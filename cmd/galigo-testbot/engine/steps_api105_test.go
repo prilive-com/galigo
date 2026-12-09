@@ -117,23 +117,25 @@ var b143bAdapterSpec = [][4]string{
 // the real adapter and checks the one body is exactly those pairs.
 func b143bAdapterCase(t *testing.T, kv ...string) {
 	t.Helper()
+	require.Zero(t, len(kv)%2, "pairs")
 	var req sender.SetMySettingsRequest
 	rv := reflect.ValueOf(&req).Elem()
 	want := map[string]any{}
-	for i := 0; i < len(kv); i += 2 {
+	for i := 1; i < len(kv); i += 2 {
+		key, val := kv[i-1], kv[i]
 		var field string
 		for _, p := range b143bAdapterSpec {
-			if p[0] == kv[i] {
+			if p[0] == key {
 				field = p[1]
 			}
 		}
-		require.NotEmpty(t, field, "key %s", kv[i])
+		require.NotEmpty(t, field, "key %s", key)
 		f := rv.FieldByName(field)
 		require.True(t, f.IsValid(), "SetMySettingsRequest has no field %s", field)
-		require.NoError(t, json.Unmarshal([]byte(kv[i+1]), f.Addr().Interface()))
+		require.NoError(t, json.Unmarshal([]byte(val), f.Addr().Interface()))
 		var v any
-		require.NoError(t, json.Unmarshal([]byte(kv[i+1]), &v))
-		want[kv[i]] = v
+		require.NoError(t, json.Unmarshal([]byte(val), &v))
+		want[key] = v
 	}
 	server, a := b143bServer(t, b143bTrue)
 	require.NoError(t, a.SetMySettings(context.Background(), req))

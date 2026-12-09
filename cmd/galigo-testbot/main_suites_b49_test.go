@@ -123,6 +123,9 @@ var b49Routes = []struct {
 	{"api104", suites.AllAPI104Scenarios}, // B-65 65f
 	{"api-104", suites.AllAPI104Scenarios},
 	{"10.4", suites.AllAPI104Scenarios},
+	{"api105", suites.AllAPI105Scenarios}, // B-143b
+	{"api-105", suites.AllAPI105Scenarios},
+	{"10.5", suites.AllAPI105Scenarios},
 	{"all", func() []engine.Scenario {
 		var s []engine.Scenario
 		for _, g := range [][]engine.Scenario{
@@ -133,6 +136,7 @@ var b49Routes = []struct {
 			suites.AllAPI100Scenarios(), suites.AllAPI101Scenarios(), suites.AllAPI102Scenarios(),
 			suites.AllAPI103Scenarios(), suites.AllSuggestedPostScenarios(), suites.AllEphemeralScenarios(),
 			suites.AllAPI104Scenarios(), // B-65 65f
+			suites.AllAPI105Scenarios(), // B-143b
 			suites.AllReplyScenarios(),  // B-68
 		} {
 			s = append(s, g...)
@@ -143,7 +147,7 @@ var b49Routes = []struct {
 
 // b49SuiteList is the expected text after "Available suites: " (B-126: every name the CLI and the bot accept), kept
 // apart from availableSuites so a changed list is seen; docs/testing.md step 5 updates both.
-const b49SuiteList = "smoke, identity, messages, forward, actions, formatted, formatting, parse-mode, link-preview, core, media, media-uploads, media-groups, edit-media, get-file, edit-message-media, multipart-parsemode, media-file-id, keyboards, inline-keyboard, chat-admin, chat-info, chat-settings, pin-messages, polls, forum-stickers, stickers, sticker-lifecycle, stars, star-balance, invoice, paid-media, suggested-posts, ephemeral, reply-family, gifts, checklists, interactive, callback, webhook, webhook-lifecycle, get-updates, extras, geo, venue, contact-dice, bulk, reactions, user-info, chat-photo, chat-permissions, bot-config, bot-commands, bot-profile, bot-admin-defaults, api94, api-94, 9.4, styled-buttons, profile-audios, chat-info-94, video-qualities, api95, api-95, 9.5, api96, api-96, 9.6, api100, api-100, 10.0, api101, api-101, 10.1, api102, api-102, 10.2, api103, api-103, 10.3, api104, api-104, 10.4, live-photos, all"
+const b49SuiteList = "smoke, identity, messages, forward, actions, formatted, formatting, parse-mode, link-preview, core, media, media-uploads, media-groups, edit-media, get-file, edit-message-media, multipart-parsemode, media-file-id, keyboards, inline-keyboard, chat-admin, chat-info, chat-settings, pin-messages, polls, forum-stickers, stickers, sticker-lifecycle, stars, star-balance, invoice, paid-media, suggested-posts, ephemeral, reply-family, gifts, checklists, interactive, callback, webhook, webhook-lifecycle, get-updates, extras, geo, venue, contact-dice, bulk, reactions, user-info, chat-photo, chat-permissions, bot-config, bot-commands, bot-profile, bot-admin-defaults, api94, api-94, 9.4, styled-buttons, profile-audios, chat-info-94, video-qualities, api95, api-95, 9.5, api96, api-96, 9.6, api100, api-100, 10.0, api101, api-101, 10.1, api102, api-102, 10.2, api103, api-103, 10.3, api104, api-104, 10.4, api105, api-105, 10.5, live-photos, all"
 
 func b49Names(ss []engine.Scenario) []string {
 	names := make([]string, len(ss))

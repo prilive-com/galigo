@@ -75,6 +75,7 @@ type Message struct {
 	ChannelChatCreated    bool                  `json:"channel_chat_created,omitempty"`
 	ChatOwnerLeft         *ChatOwnerLeft        `json:"chat_owner_left,omitempty"`         // 9.4
 	ChatOwnerChanged      *ChatOwnerChanged     `json:"chat_owner_changed,omitempty"`      // 9.4
+	WriteAccessAllowed    *WriteAccessAllowed   `json:"-"`                                 // B-143b red stub
 	SenderTag             string                `json:"sender_tag,omitempty"`              // 9.5
 	ManagedBotCreated     *ManagedBotCreated    `json:"managed_bot_created,omitempty"`     // 9.6
 	PaidMessagesWaived    *PaidMessagesWaived   `json:"paid_messages_waived,omitempty"`    // 10.4
@@ -537,4 +538,12 @@ type Animation struct {
 type Dice struct {
 	Emoji string `json:"emoji"`
 	Value int    `json:"value"`
+}
+
+// B-143b red stub: replaced by the implementation.
+type WriteAccessAllowed struct {
+	FromRequest        bool   `json:"-"`
+	WebAppName         string `json:"-"`
+	FromAttachmentMenu bool   `json:"-"`
+	Inviter            *User  `json:"-"`
 }

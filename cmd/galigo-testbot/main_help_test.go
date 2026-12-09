@@ -81,6 +81,19 @@ func TestHandleHelp_Text(t *testing.T) {
 	require.Equal(t, []string{"  api104 - Widget methods: sendWidget, sendSharedWidget, answerWidgetQuery, editMessageWidgetData, editSharedWidgetData (refusal only); rich quotes (quote_rich_texts); share theme backdrops (getChatShareThemeBackdrops); unique gifts (getUniqueGift; deleteBusinessAccountGift refusal only)"}, api104)
 	require.Greater(t, len(lines), h104+1)
 	assert.Equal(t, api104[0], lines[h104+1], "the api104 line is under its heading")
+	// B-143b B3b: one api105 line under its heading, after the 10.4 lines.
+	h105 := slices.Index(lines, "Bot API 10.5 (S82 setMySettings with no parameters):")
+	require.GreaterOrEqual(t, h105, 0, "no 10.5 heading")
+	assert.Greater(t, h105, h104, "the 10.5 heading comes after the 10.4 heading")
+	var api105 []string
+	for _, l := range lines {
+		if strings.HasPrefix(l, "  api105 ") {
+			api105 = append(api105, l)
+		}
+	}
+	require.Equal(t, []string{"  api105 - setMySettings with no parameters (changes no setting)"}, api105)
+	require.Greater(t, len(lines), h105+1)
+	assert.Equal(t, api105[0], lines[h105+1], "the api105 line is under its heading")
 
 	// B-145 C3: the gifts line names S80 and its three methods (the business one refusal only).
 	var giftsLine []string

@@ -2,8 +2,10 @@ package sender
 
 import "context"
 
-// Callback query modes (Bot API 10.5), for SetMySettingsRequest.CallbackQueryMode. galigo does not check the value
-// locally: a value the server does not accept comes back as a *tg.APIError.
+// Callback query modes (Bot API 10.5), for SetMySettingsRequest.CallbackQueryMode. A mode applies to callback queries
+// from buttons on messages sent by the bot; for a message sent via the bot in inline mode, CallbackQuery.InlineMessageID
+// is set in every mode. galigo does not check the value locally: a value the server does not accept comes back as a
+// *tg.APIError.
 const (
 	CallbackQueryModeDefault = "default" // CallbackQuery.Message is always set
 	CallbackQueryModeAuto    = "auto"    // CallbackQuery.InlineMessageID if the message is inaccessible to the bot

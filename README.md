@@ -116,7 +116,7 @@ galigo implements **150+ methods** covering:
 - Rich message blocks and media, ephemeral messages and communities (Bot API 10.2)
 - Rich message buttons, tables and quotations, disabled buttons and ephemeral message edits (Bot API 10.3)
 - Widgets, rich quotes, TON transfers and wallet cards, share themes and unique gifts (Bot API 10.4)
-- Bot API 10.5 (part): expandable block quotations that hold blocks, `setMySettings` with the callback query mode, and `WriteAccessAllowed.Inviter` (`getMe` with `BotFullInfo` is not supported yet)
+- Bot API 10.5 (part): expandable block quotations that hold blocks, `setMySettings` with the callback query mode, and the service message `WriteAccessAllowed` (`Message.WriteAccessAllowed`, with the 10.5 `Inviter`) (`getMe` with `BotFullInfo` is not supported yet)
 - Forum topics and permissions
 - Stickers and custom emoji
 - Payments, Stars, and Gifts

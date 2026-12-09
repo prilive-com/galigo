@@ -73,7 +73,7 @@ func TestB143b_StepZeroRequest(t *testing.T) {
 
 // B1b: the step returns the sender's error so the runner's errors.As finds the API error (its 429 path).
 func TestB143b_StepError(t *testing.T) {
-	apiErr := &tg.APIError{Code: 429, Description: "Too Many Requests: retry after 1", RetryAfter: 1}
+	apiErr := &tg.APIError{Code: 429, Description: "Too Many Requests: retry after 1", RetryAfter: time.Second}
 	f := &b143bFake{err: apiErr}
 	res, err := (&SetMySettingsNoOpStep{}).Execute(context.Background(), NewRuntime(f, testutil.TestChatID, 0))
 	assert.Nil(t, res)

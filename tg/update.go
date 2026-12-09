@@ -45,14 +45,26 @@ type MessageGenerationStopped struct {
 }
 
 // CallbackQuery represents an incoming callback query from an inline keyboard.
+//
+// For a button on a message sent by the bot, the field that identifies the message depends on the bot's callback
+// query mode (sender.SetMySettingsRequest.CallbackQueryMode, Bot API 10.5):
+//   - "default": Message is always set; it holds an inaccessible message if the message is inaccessible to the bot.
+//   - "auto": InlineMessageID is set instead of Message if the message is inaccessible to the bot; Message can still
+//     hold an inaccessible message if the message has just been deleted.
+//   - "inline": InlineMessageID is always set instead of Message.
+//
+// For a message sent via the bot in inline mode, InlineMessageID is set.
 type CallbackQuery struct {
-	ID              string   `json:"id"`
-	From            *User    `json:"from"`
-	Message         *Message `json:"message,omitempty"`
-	InlineMessageID string   `json:"inline_message_id,omitempty"`
-	ChatInstance    string   `json:"chat_instance"`
-	Data            string   `json:"data,omitempty"`
-	GameShortName   string   `json:"game_short_name,omitempty"`
+	ID      string   `json:"id"`
+	From    *User    `json:"from"`
+	Message *Message `json:"message,omitempty"`
+	// Identifier of the message sent via the bot in inline mode, that originated the query. Can also be present for
+	// messages sent by the bot, depending on the parameter callback_query_mode of the method setMySettings
+	// (sender.SetMySettingsRequest.CallbackQueryMode).
+	InlineMessageID string `json:"inline_message_id,omitempty"`
+	ChatInstance    string `json:"chat_instance"`
+	Data            string `json:"data,omitempty"`
+	GameShortName   string `json:"game_short_name,omitempty"`
 }
 
 // MessageSig implements Editable.

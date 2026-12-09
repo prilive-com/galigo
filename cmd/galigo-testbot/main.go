@@ -111,6 +111,7 @@ func showCoverageStatus(logger *slog.Logger) {
 	scenarios = append(scenarios, suites.AllSuggestedPostScenarios()...)
 	scenarios = append(scenarios, suites.AllEphemeralScenarios()...)
 	scenarios = append(scenarios, suites.AllAPI104Scenarios()...)
+	scenarios = append(scenarios, suites.AllAPI105Scenarios()...)
 	scenarios = append(scenarios, suites.AllReplyScenarios()...)
 
 	// Convert to Coverer interface
@@ -136,7 +137,7 @@ func showCoverageStatus(logger *slog.Logger) {
 // availableSuites lists every name --run and the bot's /run accept, in lower case (both also take any case): the
 // case labels of suiteScenarios and the names isInteractiveSuite accepts, each once (B-126). The -run flag help, the
 // CLI's unknown-name message and the bot's /run usage reply print it.
-const availableSuites = "smoke, identity, messages, forward, actions, formatted, formatting, parse-mode, link-preview, core, media, media-uploads, media-groups, edit-media, get-file, edit-message-media, multipart-parsemode, media-file-id, keyboards, inline-keyboard, chat-admin, chat-info, chat-settings, pin-messages, polls, forum-stickers, stickers, sticker-lifecycle, stars, star-balance, invoice, paid-media, suggested-posts, ephemeral, reply-family, gifts, checklists, interactive, callback, webhook, webhook-lifecycle, get-updates, extras, geo, venue, contact-dice, bulk, reactions, user-info, chat-photo, chat-permissions, bot-config, bot-commands, bot-profile, bot-admin-defaults, api94, api-94, 9.4, styled-buttons, profile-audios, chat-info-94, video-qualities, api95, api-95, 9.5, api96, api-96, 9.6, api100, api-100, 10.0, api101, api-101, 10.1, api102, api-102, 10.2, api103, api-103, 10.3, api104, api-104, 10.4, live-photos, all"
+const availableSuites = "smoke, identity, messages, forward, actions, formatted, formatting, parse-mode, link-preview, core, media, media-uploads, media-groups, edit-media, get-file, edit-message-media, multipart-parsemode, media-file-id, keyboards, inline-keyboard, chat-admin, chat-info, chat-settings, pin-messages, polls, forum-stickers, stickers, sticker-lifecycle, stars, star-balance, invoice, paid-media, suggested-posts, ephemeral, reply-family, gifts, checklists, interactive, callback, webhook, webhook-lifecycle, get-updates, extras, geo, venue, contact-dice, bulk, reactions, user-info, chat-photo, chat-permissions, bot-config, bot-commands, bot-profile, bot-admin-defaults, api94, api-94, 9.4, styled-buttons, profile-audios, chat-info-94, video-qualities, api95, api-95, 9.5, api96, api-96, 9.6, api100, api-100, 10.0, api101, api-101, 10.1, api102, api-102, 10.2, api103, api-103, 10.3, api104, api-104, 10.4, api105, api-105, 10.5, live-photos, all"
 
 // isInteractiveSuite reports whether a suite name (any case) is interactive or callback, which each caller runs
 // itself (B-49).
@@ -296,6 +297,9 @@ func suiteScenarios(suite string) ([]engine.Scenario, bool) {
 	// Bot API 10.4 (S76 widgets, refusal only; S77 rich quotes; S78 share theme backdrops; S79 unique gifts)
 	case "api104", "api-104", "10.4":
 		scenarios = suites.AllAPI104Scenarios()
+	// Bot API 10.5 (S82 setMySettings with no parameters)
+	case "api105", "api-105", "10.5":
+		scenarios = suites.AllAPI105Scenarios()
 	case "all":
 		scenarios = append(suites.AllPhaseAScenarios(), suites.AllPhaseBScenarios()...)
 		scenarios = append(scenarios, suites.AllPhaseCScenarios()...)
@@ -315,6 +319,7 @@ func suiteScenarios(suite string) ([]engine.Scenario, bool) {
 		scenarios = append(scenarios, suites.AllSuggestedPostScenarios()...)
 		scenarios = append(scenarios, suites.AllEphemeralScenarios()...)
 		scenarios = append(scenarios, suites.AllAPI104Scenarios()...)
+		scenarios = append(scenarios, suites.AllAPI105Scenarios()...)
 		scenarios = append(scenarios, suites.AllReplyScenarios()...)
 		// Checklists require Telegram Premium — opt-in via --run checklists
 	default:
@@ -689,6 +694,7 @@ func handleStatus(ctx context.Context, adapter *engine.SenderAdapter, chatID int
 	scenarios = append(scenarios, suites.AllSuggestedPostScenarios()...)
 	scenarios = append(scenarios, suites.AllEphemeralScenarios()...)
 	scenarios = append(scenarios, suites.AllAPI104Scenarios()...)
+	scenarios = append(scenarios, suites.AllAPI105Scenarios()...)
 	scenarios = append(scenarios, suites.AllReplyScenarios()...)
 
 	coverers := make([]registry.Coverer, len(scenarios))
@@ -779,6 +785,9 @@ Bot API 10.3 (S74 rich messages, S75 reply markup; the 10.3 ephemeral changes ar
 
 Bot API 10.4 (S76 widgets, refusal only; S77 rich quotes; S78 share theme backdrops; S79 unique gifts):
   api104 - Widget methods: sendWidget, sendSharedWidget, answerWidgetQuery, editMessageWidgetData, editSharedWidgetData (refusal only); rich quotes (quote_rich_texts); share theme backdrops (getChatShareThemeBackdrops); unique gifts (getUniqueGift; deleteBusinessAccountGift refusal only)
+
+Bot API 10.5 (S82 setMySettings with no parameters):
+  api105 - setMySettings with no parameters (changes no setting)
 
 Interactive (opt-in, excluded from "all"):
   interactive - Callback query tests (requires user click)

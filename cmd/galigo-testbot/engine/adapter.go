@@ -478,6 +478,13 @@ func (a *SenderAdapter) GetChatShareThemeBackdrops(ctx context.Context) (*tg.Cha
 	return a.client.GetChatShareThemeBackdrops(ctx)
 }
 
+// ================= Extended: Bot settings (Bot API 10.5) =================
+
+// SetMySettings changes the bot's settings (Bot API 10.5).
+func (a *SenderAdapter) SetMySettings(ctx context.Context, req sender.SetMySettingsRequest) error {
+	return a.client.SetMySettings(ctx, req)
+}
+
 // ================= Extended: Gifts =================
 
 // GetAvailableGifts returns available gifts.

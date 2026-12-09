@@ -338,6 +338,9 @@ type SenderClient interface {
 	// Extended: Chat share themes
 	GetChatShareThemeBackdrops(ctx context.Context) (*tg.ChatShareThemeBackdrops, error) // Bot API 10.4
 
+	// Extended: Bot settings
+	SetMySettings(ctx context.Context, req sender.SetMySettingsRequest) error // Bot API 10.5
+
 	// Extended: Checklists
 	SendChecklist(ctx context.Context, chatID int64, title string, tasks []string) (*tg.Message, error)
 	EditMessageChecklist(ctx context.Context, chatID int64, messageID int, title string, tasks []ChecklistTaskInput) (*tg.Message, error)

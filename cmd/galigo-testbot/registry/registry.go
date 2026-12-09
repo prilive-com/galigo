@@ -141,6 +141,9 @@ var AllMethods = []Method{
 	// === Extended: Chat share themes (Bot API 10.4) ===
 	{Name: "getChatShareThemeBackdrops", Category: CategoryExtended},
 
+	// === Extended: Bot settings (Bot API 10.5) ===
+	{Name: "setMySettings", Category: CategoryExtended},
+
 	// === Extended: Checklists ===
 	{Name: "sendChecklist", Category: CategoryExtended},
 	{Name: "editMessageChecklist", Category: CategoryExtended},

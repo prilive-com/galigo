@@ -50,7 +50,7 @@ type fake100Draft struct {
 
 type fake100Reply struct {
 	chat    *tg.ChatFullInfo
-	user    *tg.User
+	user    *tg.BotFullInfo
 	member  tg.ChatMember
 	members []tg.ChatMember
 	err     error
@@ -89,7 +89,7 @@ func (f *fake100) GetChat(_ context.Context, chatID int64) (*tg.ChatFullInfo, er
 	return r.chat, r.err
 }
 
-func (f *fake100) GetMe(_ context.Context) (*tg.User, error) {
+func (f *fake100) GetMe(_ context.Context) (*tg.BotFullInfo, error) {
 	r := f.next("getMe")
 	return r.user, r.err
 }
@@ -172,7 +172,7 @@ func api100Member(id int64, isBot bool) tg.ChatMember {
 // api100Probe scripts the three ProbeChat reads: getChat ok, getMe the bot, getChatMember the given member.
 func api100Probe(f *fake100, member tg.ChatMember) *fake100 {
 	return f.script("getChat", fake100Reply{chat: &tg.ChatFullInfo{ID: testutil.TestChatID, Type: "supergroup"}}).
-		script("getMe", fake100Reply{user: &tg.User{ID: api100BotID, IsBot: true}}).
+		script("getMe", fake100Reply{user: &tg.BotFullInfo{ID: api100BotID, IsBot: true}}).
 		script("getChatMember", fake100Reply{member: member})
 }
 

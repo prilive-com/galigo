@@ -308,7 +308,7 @@ func api96Strict(t *testing.T, b []byte, v any) error {
 // T-tg-12: every 9.6 object decodes strictly (DisallowUnknownFields) into its galigo type, so a tag typo fails
 // even when the value is zero.
 func TestAPI96_StrictDecode(t *testing.T) {
-	// API100 T-tg-12: supports_guest_queries is modelled since 10.0 (tg.User.SupportsGuestQueries), so it is no
+	// API100 T-tg-12: supports_guest_queries is modelled since 10.0 (tg.BotFullInfo since 10.5), so it is no
 	// longer deleted before the strict decode.
 	// API100C: members_only is modelled since 10.0 part c (tg.Poll.MembersOnly), so it is no longer deleted
 	// from the poll probes below.

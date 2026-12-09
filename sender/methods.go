@@ -10,17 +10,17 @@ import (
 
 // ================== Bot Identity Methods ==================
 
-// GetMe returns basic information about the bot.
-func (c *Client) GetMe(ctx context.Context) (*tg.User, error) {
+// GetMe returns the bot's full information (Bot API 10.5: BotFullInfo; before 10.5 a User).
+func (c *Client) GetMe(ctx context.Context) (*tg.BotFullInfo, error) {
 	resp, err := c.executeRequest(ctx, "getMe", struct{}{})
 	if err != nil {
 		return nil, err
 	}
-	var user tg.User
-	if err := json.Unmarshal(resp.Result, &user); err != nil {
+	var me tg.BotFullInfo
+	if err := json.Unmarshal(resp.Result, &me); err != nil {
 		return nil, scrub.TokenFromError(err, c.config.Token)
 	}
-	return &user, nil
+	return &me, nil
 }
 
 // LogOut logs out from the cloud Bot API server.

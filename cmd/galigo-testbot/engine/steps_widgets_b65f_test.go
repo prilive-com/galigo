@@ -77,12 +77,12 @@ func (f *fakeWidget) GetChat(_ context.Context, chatID int64) (*tg.ChatFullInfo,
 	return &tg.ChatFullInfo{ID: chatID, Type: f.chatType}, nil
 }
 
-func (f *fakeWidget) GetMe(context.Context) (*tg.User, error) {
+func (f *fakeWidget) GetMe(context.Context) (*tg.BotFullInfo, error) {
 	f.mes++
 	if f.meErr != nil {
 		return nil, f.meErr
 	}
-	return &tg.User{ID: 4242, IsBot: true}, nil
+	return &tg.BotFullInfo{ID: 4242, IsBot: true}, nil
 }
 
 func (f *fakeWidget) GetChatMember(_ context.Context, chatID, userID int64) (tg.ChatMember, error) {

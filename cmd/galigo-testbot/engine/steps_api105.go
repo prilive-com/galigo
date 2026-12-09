@@ -2,16 +2,22 @@ package engine
 
 import (
 	"context"
-	"errors"
+
+	"github.com/prilive-com/galigo/sender"
 )
 
-var errB143bStub = errors.New("B-143b stub")
+// ================= Bot API 10.5: setMySettings (B-143b) =================
 
-// SetMySettingsNoOpStep: B-143b red stub.
+// SetMySettingsNoOpStep calls setMySettings once with the zero request (no parameter), which changes no setting: the
+// live run proves the method is accepted without changing the test bot. The sender's error is returned as it is, so
+// the runner's 429 handling sees the *tg.APIError. No evidence.
 type SetMySettingsNoOpStep struct{}
 
-func (s *SetMySettingsNoOpStep) Name() string { return "" }
+func (s *SetMySettingsNoOpStep) Name() string { return "setMySettings" }
 
 func (s *SetMySettingsNoOpStep) Execute(ctx context.Context, rt *Runtime) (*StepResult, error) {
-	return nil, errB143bStub
+	if err := rt.Sender.SetMySettings(ctx, sender.SetMySettingsRequest{}); err != nil {
+		return nil, err
+	}
+	return &StepResult{StepName: s.Name(), Method: "setMySettings"}, nil
 }

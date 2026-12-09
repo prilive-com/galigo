@@ -740,6 +740,9 @@ go run ./cmd/galigo-testbot --run api103                 # Rich message buttons,
 # Bot API 10.4 (S76 widgets, refusal only; S77 rich quotes; S78 share theme backdrops; S79 unique gifts; the 10.4 ephemeral changes are in ephemeral, S73)
 go run ./cmd/galigo-testbot --run api104                 # sendWidget, sendSharedWidget, answerWidgetQuery, editMessageWidgetData, editSharedWidgetData (refusal only); replies with quote_rich_texts; getChatShareThemeBackdrops; getUniqueGift; deleteBusinessAccountGift (refusal only)
 
+# Bot API 10.5 (S82 setMySettings with no parameters)
+go run ./cmd/galigo-testbot --run api105                 # setMySettings with no parameters (changes no setting)
+
 # Suggested posts (S71, S72; Bot API 9.2)
 go run ./cmd/galigo-testbot --run suggested-posts        # suggested_post_parameters, approve and decline reach the server
 
@@ -919,6 +922,12 @@ Note: S41 (setMyProfilePhoto/removeMyProfilePhoto) is excluded from automated te
 | S78-ShareThemeBackdrops | getChatShareThemeBackdrops | Read only (no message, no cleanup): gets the backdrops a chat share theme can use (`GetChatShareThemeBackdropsStep`). The step fails on a duplicate id or on a color outside 0..0xFFFFFF; an empty list and an empty name are valid replies. Evidence: the count, the smallest and largest id (absent for an empty list) and the number of empty names. Measured 2026-11-22: 80 backdrops, ids 0..79, not sorted. Not live-proved (mock tests only): a chat with a share theme (`ChatFullInfo.share_theme`), a TON wallet card in a private chat (`ChatFullInfo.ton_wallet_card`), the `ton_wallet_transfer` service message |
 | S79-UniqueGift | getUniqueGift, deleteBusinessAccountGift | No message, runs in any chat. `GetUniqueGiftStep` gets the public unique gift `PlushPepe-1`: the reply must have that name, a `gift_id`, a base name and a number of 1 or more (evidence: the name, the `gift_id` and the number); then `zzNoSuchGift-1` must be refused with a 400 that contains `gift not found`. `DeleteBusinessAccountGiftStep` is refusal only (the test bot has no business connection): a guard first calls `getBusinessConnection` with the fake id `zzNoSuchConnection`, which must be refused with exactly 400 `Bad Request: business connection not found` (else the delete is not sent); then the delete with that id and the fake owned gift id `zzNoSuchGift` must get the same refusal (measured 2026-11-23). The guard call is not a covered method. Not live-proved (mock tests only): a successful delete, the optional `UniqueGift` fields (`is_premium`, `is_from_blockchain`, `publisher_chat`, `colors`, `is_burned`) and `Gift.publisher_chat` |
 
+#### Bot API 10.5 (S82 setMySettings with no parameters)
+
+| Scenario | Methods | Description |
+|----------|---------|-------------|
+| S82-SetMySettingsNoOp | setMySettings | No message, runs in any chat. `SetMySettingsNoOpStep` calls `setMySettings` once with no parameters, which changes no setting of the test bot; the step passes when the server answers with no error (the `result` value is not read). Not live-proved: the 15 parameters, the callback query mode and `Message.write_access_allowed` (with the 10.5 `inviter`) are proved by mock tests only (`sender/bot_settings_b143b_test.go`, `tg/write_access_b143b_test.go`), because a live run must not change the test bot's settings and the service message cannot be made on demand. |
+
 #### Suggested posts (S71, S72)
 
 | Scenario | Methods | Description |
@@ -963,9 +972,9 @@ Webhook scenarios are excluded from `--run all` to avoid disrupting production w
 
 ### Method Coverage
 
-Current registry: **112 target methods** across 4 categories (messaging, chat-admin, extended, legacy).
+Current registry: **113 target methods** across 4 categories (messaging, chat-admin, extended, legacy).
 
-`--status` reports 103 covered methods and 10 missing. 102 of the 112 registry methods have a scenario (the five widget methods of S76, `approveSuggestedPost` and `declineSuggestedPost` of S72, `deleteBusinessAccountGift` of S79 and `getBusinessAccountGifts` of S80 are refusal-only); the 103rd covered method, `getUserProfileAudios` (S39), is not in the registry. The 10 missing methods have no live scenario, and mock tests cover them: `getManagedBotToken`, `replaceManagedBotToken`, `getManagedBotAccessSettings` and `setManagedBotAccessSettings` need a managed bot (`sender/managed_bots_test.go`); `answerGuestQuery` needs a guest summon (`sender/guest_test.go`); `getUserPersonalChatMessages` needs a user with a personal channel (`sender/methods_test.go`); `answerChatJoinRequestQuery` and `sendChatJoinRequestWebApp` need a join request query, which only a chat's guard bot receives (`sender/joinreq101b_test.go`); `approveChatJoinRequest` and `declineChatJoinRequest` need a pending join request, which needs a second user account (`sender/joinreq_b50_test.go`). Checklists (S24) require Premium and are excluded from `--run all` but available via `--run checklists`.
+`--status` reports 104 covered methods and 10 missing. 103 of the 113 registry methods have a scenario (the five widget methods of S76, `approveSuggestedPost` and `declineSuggestedPost` of S72, `deleteBusinessAccountGift` of S79 and `getBusinessAccountGifts` of S80 are refusal-only); the 104th covered method, `getUserProfileAudios` (S39), is not in the registry. The 10 missing methods have no live scenario, and mock tests cover them: `getManagedBotToken`, `replaceManagedBotToken`, `getManagedBotAccessSettings` and `setManagedBotAccessSettings` need a managed bot (`sender/managed_bots_test.go`); `answerGuestQuery` needs a guest summon (`sender/guest_test.go`); `getUserPersonalChatMessages` needs a user with a personal channel (`sender/methods_test.go`); `answerChatJoinRequestQuery` and `sendChatJoinRequestWebApp` need a join request query, which only a chat's guard bot receives (`sender/joinreq101b_test.go`); `approveChatJoinRequest` and `declineChatJoinRequest` need a pending join request, which needs a second user account (`sender/joinreq_b50_test.go`). Checklists (S24) require Premium and are excluded from `--run all` but available via `--run checklists`.
 
 ### Test Fixtures
 
@@ -1065,6 +1074,7 @@ cmd/galigo-testbot/
 │   ├── steps_share104.go  # Bot API 10.4 share theme backdrops step (GetChatShareThemeBackdropsStep; S78)
 │   ├── steps_gift104.go   # Bot API 10.4 unique gift steps (GetUniqueGiftStep, DeleteBusinessAccountGiftStep; S79)
 │   ├── steps_owned_gifts.go # Owned gift list steps (GetBusinessAccountGiftsStep, GetUserGiftsStep, GetChatGiftsStep; S80)
+│   ├── steps_api105.go    # Bot API 10.5 setMySettings step (SetMySettingsNoOpStep; S82)
 │   ├── steps_replies.go   # Reply family steps (ReplyQuoteStep, ExternalReplyStep; ForwardMessageStep.CheckOrigin is in steps.go; S81)
 │   ├── errors.go        # SkipError for graceful prerequisite handling
 │   ├── require.go       # RequireAdmin, RequireCanChangeInfo, RequireCanRestrict, etc.
@@ -1090,6 +1100,7 @@ cmd/galigo-testbot/
 │   ├── api102.go      # Bot API 10.2 (S68: rich message blocks, S69: rich message media)
 │   ├── api103.go      # Bot API 10.3 (S74: rich message buttons, button nodes, compact tables, expandable quotations, document blocks; S75: reply markup)
 │   ├── api104.go      # Bot API 10.4 (S76: the five widget methods, refusal only; S77: rich quotes; S78: share theme backdrops; S79: unique gifts)
+│   ├── api105.go      # Bot API 10.5 (S82: setMySettings with no parameters)
 │   ├── suggested_post.go # Suggested posts, Bot API 9.2 (S71, S72)
 │   ├── ephemeral.go   # Ephemeral messages, Bot API 10.3/10.4 (S73)
 │   ├── replies.go     # Reply family: forward origin, plain-text quote, external reply (S81)
@@ -1100,7 +1111,7 @@ cmd/galigo-testbot/
 │   ├── photo.jpg, animation.gif, sticker.png, audio.mp3, voice.ogg
 ├── config/         # Environment variable loading + .env parser
 ├── evidence/       # JSON report generation and formatting
-├── registry/       # Target method list and coverage checking (112 methods)
+├── registry/       # Target method list and coverage checking (113 methods)
 └── cleanup/        # Message cleanup utilities
 ```
 

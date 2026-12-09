@@ -478,9 +478,11 @@ func (a *SenderAdapter) GetChatShareThemeBackdrops(ctx context.Context) (*tg.Cha
 	return a.client.GetChatShareThemeBackdrops(ctx)
 }
 
-// SetMySettings: B-143b red stub.
+// ================= Extended: Bot settings (Bot API 10.5) =================
+
+// SetMySettings changes the bot's settings (Bot API 10.5).
 func (a *SenderAdapter) SetMySettings(ctx context.Context, req sender.SetMySettingsRequest) error {
-	return errB143bStub
+	return a.client.SetMySettings(ctx, req)
 }
 
 // ================= Extended: Gifts =================

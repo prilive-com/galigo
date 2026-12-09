@@ -75,7 +75,7 @@ type Message struct {
 	ChannelChatCreated    bool                  `json:"channel_chat_created,omitempty"`
 	ChatOwnerLeft         *ChatOwnerLeft        `json:"chat_owner_left,omitempty"`         // 9.4
 	ChatOwnerChanged      *ChatOwnerChanged     `json:"chat_owner_changed,omitempty"`      // 9.4
-	WriteAccessAllowed    *WriteAccessAllowed   `json:"-"`                                 // B-143b red stub
+	WriteAccessAllowed    *WriteAccessAllowed   `json:"write_access_allowed,omitempty"`    // 10.5 inviter
 	SenderTag             string                `json:"sender_tag,omitempty"`              // 9.5
 	ManagedBotCreated     *ManagedBotCreated    `json:"managed_bot_created,omitempty"`     // 9.6
 	PaidMessagesWaived    *PaidMessagesWaived   `json:"paid_messages_waived,omitempty"`    // 10.4
@@ -447,6 +447,16 @@ type ChatOwnerChanged struct {
 	NewOwner *User `json:"new_owner"`
 }
 
+// WriteAccessAllowed is a service message: a user allowed the bot to write messages after adding it to the attachment
+// or side menu, launching a Web App from a link, or accepting an explicit request from a Web App sent by the method
+// requestWriteAccess; or the bot's owner invited the user to the private chat with the bot (Inviter, Bot API 10.5).
+type WriteAccessAllowed struct {
+	FromRequest        bool   `json:"from_request,omitempty"`         // true if the user accepted a Web App's requestWriteAccess
+	WebAppName         string `json:"web_app_name,omitempty"`         // the Web App launched from a link, if any
+	FromAttachmentMenu bool   `json:"from_attachment_menu,omitempty"` // true if the bot was added to the attachment or side menu
+	Inviter            *User  `json:"inviter,omitempty"`              // the bot's owner, if the owner invited the user (Bot API 10.5)
+}
+
 // Sticker represents a sticker.
 type Sticker struct {
 	FileID           string        `json:"file_id"`
@@ -538,12 +548,4 @@ type Animation struct {
 type Dice struct {
 	Emoji string `json:"emoji"`
 	Value int    `json:"value"`
-}
-
-// B-143b red stub: replaced by the implementation.
-type WriteAccessAllowed struct {
-	FromRequest        bool   `json:"-"`
-	WebAppName         string `json:"-"`
-	FromAttachmentMenu bool   `json:"-"`
-	Inviter            *User  `json:"-"`
 }

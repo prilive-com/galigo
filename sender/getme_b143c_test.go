@@ -39,7 +39,7 @@ func b143cSenderBody(j int, inverse bool) map[string]any {
 // b143cSenderBodies: the eight flag bodies and body A (B0 without the three optional keys).
 func b143cSenderBodies() map[string]map[string]any {
 	out := map[string]map[string]any{}
-	for j := 0; j < 4; j++ {
+	for j := range 4 {
 		out["B"+strconv.Itoa(j)] = b143cSenderBody(j, false)
 		out["N"+strconv.Itoa(j)] = b143cSenderBody(j, true)
 	}

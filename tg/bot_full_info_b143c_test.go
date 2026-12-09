@@ -147,7 +147,7 @@ func b143cBody(j int, inverse, all bool) map[string]any {
 
 func b143cBodies() map[string]map[string]any {
 	out := map[string]map[string]any{}
-	for j := 0; j < 4; j++ {
+	for j := range 4 {
 		out["B"+string(rune('0'+j))] = b143cBody(j, false, false)
 		out["N"+string(rune('0'+j))] = b143cBody(j, true, false)
 	}

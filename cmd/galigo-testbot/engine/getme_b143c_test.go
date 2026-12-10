@@ -90,7 +90,10 @@ func TestB143c_AdapterGetMe(t *testing.T) {
 			require.NoError(t, err)
 			assert.JSONEq(t, string(want), string(enc))
 			if _, ok := body["active_usernames"]; !ok {
-				assert.Nil(t, got.ActiveUsernames, "getMe typed result: an absent active_usernames stays nil") // c3 A-C3-01
+				// c3 A-C3-01. Through any: at the red commit GetMe returns *tg.User, which has no such field.
+				if full, ok := any(got).(*tg.BotFullInfo); assert.True(t, ok, "getMe typed result: %T is not *tg.BotFullInfo", got) {
+					assert.Nil(t, full.ActiveUsernames, "getMe typed result: an absent active_usernames stays nil")
+				}
 			}
 			assert.Equal(t, 1, server.CaptureCount(), "getMe requests sent")
 		})

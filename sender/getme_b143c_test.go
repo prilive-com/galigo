@@ -98,7 +98,10 @@ func TestB143c_GetMeBodies(t *testing.T) {
 			require.NotNil(t, got)
 			b143cSameJSON(t, body, got, "getMe response")
 			if _, ok := body["active_usernames"]; !ok {
-				assert.Nil(t, got.ActiveUsernames, "getMe typed result: an absent active_usernames stays nil") // c3 A-C3-01
+				// c3 A-C3-01. Through any: at the red commit GetMe returns *tg.User, which has no such field.
+				if full, ok := any(got).(*tg.BotFullInfo); assert.True(t, ok, "getMe typed result: %T is not *tg.BotFullInfo", got) {
+					assert.Nil(t, full.ActiveUsernames, "getMe typed result: an absent active_usernames stays nil")
+				}
 			}
 			assert.Equal(t, 1, server.CaptureCount(), "getMe requests sent")
 			c := server.LastCapture()

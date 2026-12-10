@@ -255,7 +255,7 @@ func (rt *Runtime) TrackStickerSet(name string) {
 
 // SenderClient is the interface for sending messages (allows mocking).
 type SenderClient interface {
-	GetMe(ctx context.Context) (*tg.User, error)
+	GetMe(ctx context.Context) (*tg.BotFullInfo, error)
 	SendMessage(ctx context.Context, chatID int64, text string, opts ...SendOption) (*tg.Message, error)
 	EditMessageText(ctx context.Context, chatID int64, messageID int, text string) (*tg.Message, error)
 	DeleteMessage(ctx context.Context, chatID int64, messageID int) error

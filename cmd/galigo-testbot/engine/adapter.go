@@ -45,8 +45,8 @@ func (a *SenderAdapter) WithHTTPClient(client *http.Client) *SenderAdapter {
 	return a
 }
 
-// GetMe returns basic information about the bot.
-func (a *SenderAdapter) GetMe(ctx context.Context) (*tg.User, error) {
+// GetMe returns the bot's full information (Bot API 10.5).
+func (a *SenderAdapter) GetMe(ctx context.Context) (*tg.BotFullInfo, error) {
 	return a.client.GetMe(ctx)
 }
 

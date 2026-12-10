@@ -110,18 +110,19 @@ func api100Keys(t *testing.T, b []byte, keys ...string) string {
 	return string(s)
 }
 
+// B-143c: supports_guest_queries is a getMe-only field, so it moved from User to BotFullInfo (Bot API 10.5).
 func TestAPI100_UserSupportsGuestQueries(t *testing.T) {
-	want := tg.User{ID: testutil.TestBotID, IsBot: true, FirstName: "Test Bot", Username: testutil.TestBotUsername,
+	want := tg.BotFullInfo{ID: testutil.TestBotID, IsBot: true, FirstName: "Test Bot", Username: testutil.TestBotUsername,
 		CanJoinGroups: true}
 
 	// API100 T-tg-1: the probe's false (a control) and a synthetic true
-	var got tg.User
+	var got tg.BotFullInfo
 	require.NoError(t, json.Unmarshal([]byte(api100Probe01), &got))
 	assert.Equal(t, want, got)
 
 	trueVariant := strings.Replace(api100Probe01, `"supports_guest_queries":false`, `"supports_guest_queries":true`, 1)
 	require.NotEqual(t, api100Probe01, trueVariant)
-	got = tg.User{}
+	got = tg.BotFullInfo{}
 	require.NoError(t, json.Unmarshal([]byte(trueVariant), &got))
 	want.SupportsGuestQueries = true
 	assert.Equal(t, want, got)
@@ -245,15 +246,15 @@ func TestAPI100_BotAccessSettings(t *testing.T) {
 
 func TestAPI100_StrictDecode(t *testing.T) {
 	// API100 T-tg-10: every 10.0a object decodes strictly, so a JSON name without a struct field fails
-	// API101B T-tg-2: supports_join_request_queries is modelled since 10.1 part b
-	// (tg.User.SupportsJoinRequestQueries), so it is no longer deleted before the strict decode.
-	getMeOther := []string{"can_connect_to_business", "has_main_web_app", "has_topics_enabled"}
+	// API101B T-tg-2: supports_join_request_queries is modelled since 10.1 part b, so it is no longer deleted before the
+	// strict decode.
+	// B-143c: the getMe probe decodes into tg.BotFullInfo (Bot API 10.5), which models every key, so none is deleted.
 	rows := []struct {
 		name string
 		b    []byte
 		v    any
 	}{
-		{"User getMe (probe 01)", api96Sub(t, api100Probe01, nil, getMeOther...), &tg.User{}},
+		{"User getMe (probe 01)", api96Sub(t, api100Probe01, nil), &tg.BotFullInfo{}},
 		{"Message guest (synthetic)", api96Sub(t, api100GuestMsg, nil), &tg.Message{}},
 		{"Update guest_message (synthetic)", api96Sub(t, api100GuestUpdate, nil), &tg.Update{}},
 		{"ChatPermissions (probe 04)", api96Sub(t, api100Perms, nil, "can_send_media_messages"), &tg.ChatPermissions{}},
@@ -278,7 +279,7 @@ func TestAPI100_RoundTrip(t *testing.T) {
 		v       any
 		keys    []string
 	}{
-		{"User", trueUser, &tg.User{}, []string{"supports_guest_queries"}},
+		{"User", trueUser, &tg.BotFullInfo{}, []string{"supports_guest_queries"}},
 		{"Message", api100GuestMsg, &tg.Message{}, []string{"guest_bot_caller_user", "guest_bot_caller_chat", "guest_query_id"}},
 		{"Update", api100GuestUpdate, &tg.Update{}, []string{"guest_message"}},
 		{"ChatPermissions", api100Perms, &tg.ChatPermissions{}, []string{"can_react_to_messages"}},
@@ -309,7 +310,6 @@ func TestAPI100_RoundTrip(t *testing.T) {
 		absent []string
 		exact  string
 	}{
-		{"User false", tg.User{ID: testutil.TestBotID, IsBot: true, FirstName: "Test Bot"}, []string{"supports_guest_queries"}, ""},
 		{"Message minimal", tg.Message{MessageID: 1, Date: 1, Chat: &tg.Chat{ID: testutil.TestChatID, Type: "private"}},
 			[]string{"guest_bot_caller_user", "guest_bot_caller_chat", "guest_query_id"}, ""},
 		{"Update minimal", tg.Update{UpdateID: 1}, []string{"guest_message"}, ""},
@@ -327,6 +327,12 @@ func TestAPI100_RoundTrip(t *testing.T) {
 			}
 		})
 	}
+	// B-143c: supports_guest_queries is a required BotFullInfo key since Bot API 10.5, so false is written, not omitted.
+	t.Run("User false", func(t *testing.T) {
+		b, err := json.Marshal(tg.BotFullInfo{ID: testutil.TestBotID, IsBot: true, FirstName: "Test Bot"})
+		require.NoError(t, err)
+		assert.Contains(t, string(b), `"supports_guest_queries":false`)
+	})
 }
 
 // ================== Bot API 10.0 part b: live photos (B-25 10.0b, TEST-PLAN §2, rows T-tg-1 … T-tg-7) ==================

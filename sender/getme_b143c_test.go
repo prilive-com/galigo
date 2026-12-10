@@ -27,17 +27,19 @@ var b143cSenderFlags = []string{"can_join_groups", "can_read_all_group_messages"
 	"supports_join_request_queries"}
 
 // b143cSenderBody: flag k (1..12) is true when bit j of k is set; inverse flips every flag (TEST-PLAN §1). The
-// usernames are mixed case: Telegram keeps their case (c1 O-C1-06).
+// usernames are mixed case: Telegram keeps their case (c1 O-C1-06). The texts hold markup, "&" and outer spaces,
+// which must come back as sent (c2 A-C2-02).
 func b143cSenderBody(j int, inverse bool) map[string]any {
-	m := map[string]any{"id": int64(7000000001), "is_bot": true, "first_name": "Full Info Bot", "username": "Full_Info_Bot",
-		"active_usernames": []string{"Full_Info_Bot", "Full_Info_Alias"}, "inline_query_placeholder": "Search here"}
+	m := map[string]any{"id": int64(7000000001), "is_bot": true, "first_name": " <b>Full</b> Info & Bot ", "username": "Full_Info_Bot",
+		"active_usernames": []string{"Full_Info_Bot", "Full_Info_Alias"}, "inline_query_placeholder": " Search <i>here</i> & now "}
 	for i, k := range b143cSenderFlags {
 		m[k] = ((i+1)>>j&1 == 1) != inverse
 	}
 	return m
 }
 
-// b143cSenderBodies: the eight flag bodies and body A (B0 without the three optional keys).
+// b143cSenderBodies: the eight flag bodies, body A (B0 without the three optional keys) and body S1 (B0 with one
+// active username).
 func b143cSenderBodies() map[string]map[string]any {
 	out := map[string]map[string]any{}
 	for j := range 4 {
@@ -49,6 +51,9 @@ func b143cSenderBodies() map[string]map[string]any {
 	delete(a, "active_usernames")
 	delete(a, "inline_query_placeholder")
 	out["A"] = a
+	s := b143cSenderBody(0, false)
+	s["active_usernames"] = []string{"Full_Info_Bot"}
+	out["S1"] = s // one active username (c2 O-C2-02)
 	return out
 }
 
@@ -77,7 +82,7 @@ func TestB143c_GetMeResultType(t *testing.T) {
 	assert.Equal(t, reflect.TypeOf(&tg.BotFullInfo{}), reflect.TypeOf((*sender.Client).GetMe).Out(0))
 }
 
-// T8: GetMe returns every value of each body, and sends getMe with an empty JSON object.
+// T8: GetMe returns every value of each body, and sends one getMe request with an empty JSON object.
 func TestB143c_GetMeBodies(t *testing.T) {
 	for name, body := range b143cSenderBodies() {
 		t.Run(name, func(t *testing.T) {
@@ -86,6 +91,7 @@ func TestB143c_GetMeBodies(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			b143cSameJSON(t, body, got, "getMe response")
+			assert.Equal(t, 1, server.CaptureCount(), "getMe requests sent")
 			c := server.LastCapture()
 			require.NotNil(t, c)
 			c.AssertPath(t, "/bot"+testutil.TestToken+"/getMe")

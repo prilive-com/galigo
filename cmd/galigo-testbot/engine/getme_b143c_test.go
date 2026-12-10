@@ -28,10 +28,11 @@ var b143cEngineFlags = []string{"can_join_groups", "can_read_all_group_messages"
 	"supports_join_request_queries"}
 
 // b143cEngineBody: flag k (1..12) is true when bit j of k is set; inverse flips every flag (TEST-PLAN §1). The
-// usernames are mixed case: Telegram keeps their case (c1 O-C1-06).
+// usernames are mixed case: Telegram keeps their case (c1 O-C1-06). The texts hold markup, "&" and outer spaces,
+// which must come back as sent (c2 A-C2-02).
 func b143cEngineBody(j int, inverse bool) map[string]any {
-	m := map[string]any{"id": int64(7000000001), "is_bot": true, "first_name": "Full Info Bot", "username": "Full_Info_Bot",
-		"active_usernames": []string{"Full_Info_Bot", "Full_Info_Alias"}, "inline_query_placeholder": "Search here"}
+	m := map[string]any{"id": int64(7000000001), "is_bot": true, "first_name": " <b>Full</b> Info & Bot ", "username": "Full_Info_Bot",
+		"active_usernames": []string{"Full_Info_Bot", "Full_Info_Alias"}, "inline_query_placeholder": " Search <i>here</i> & now "}
 	for i, k := range b143cEngineFlags {
 		m[k] = ((i+1)>>j&1 == 1) != inverse
 	}
@@ -49,6 +50,9 @@ func b143cEngineBodies() map[string]map[string]any {
 	delete(a, "active_usernames")
 	delete(a, "inline_query_placeholder")
 	out["A"] = a
+	s := b143cEngineBody(0, false)
+	s["active_usernames"] = []string{"Full_Info_Bot"}
+	out["S1"] = s // one active username (c2 O-C2-02)
 	return out
 }
 
@@ -66,11 +70,11 @@ func b143cReply(t *testing.T, body map[string]any) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { testutil.ReplyOK(w, json.RawMessage(raw)) }
 }
 
-// T9: the adapter returns the client's result as given, every key of each body.
+// T9: the adapter returns the client's result as given, every key of each body, from one request.
 func TestB143c_AdapterGetMe(t *testing.T) {
 	for name, body := range b143cEngineBodies() {
 		t.Run(name, func(t *testing.T) {
-			_, adapter := b143cAdapter(t, b143cReply(t, body))
+			server, adapter := b143cAdapter(t, b143cReply(t, body))
 			got, err := adapter.GetMe(context.Background())
 			require.NoError(t, err)
 			require.NotNil(t, got)
@@ -79,6 +83,7 @@ func TestB143c_AdapterGetMe(t *testing.T) {
 			enc, err := json.Marshal(got)
 			require.NoError(t, err)
 			assert.JSONEq(t, string(want), string(enc))
+			assert.Equal(t, 1, server.CaptureCount(), "getMe requests sent")
 		})
 	}
 }
@@ -95,7 +100,7 @@ func TestB143c_GetMeStep(t *testing.T) {
 	require.True(t, ok, "evidence is a map, got %T", res.Evidence)
 	assert.Equal(t, "Full_Info_Bot", ev["username"])
 	assert.Equal(t, int64(7000000001), ev["id"])
-	assert.Equal(t, "Full Info Bot", ev["first_name"])
+	assert.Equal(t, " <b>Full</b> Info & Bot ", ev["first_name"])
 }
 
 // T9c: an API error reaches the caller through the adapter, with its type, code, method and sentinel.
@@ -125,15 +130,17 @@ func TestB143c_AdapterGetMeCanceled(t *testing.T) {
 	assert.Equal(t, 0, server.CaptureCount())
 }
 
-// T9e: a context canceled while the request is in flight stops the call (c1 O-C1-07). The server waits for the
-// request's context to end; if it is not canceled, it answers after 2 seconds, and the test fails.
+// T9e: a context canceled while the request is in flight stops the call (c1 O-C1-07, c2 O-C2-01). The server waits
+// for the request's context to end and records it; if it is not canceled, it answers after 2 seconds. The call must
+// return context.Canceled within 1 second, and the server's request context must end within 1 second after that.
 func TestB143c_AdapterGetMeCanceledInFlight(t *testing.T) {
-	seen := make(chan struct{})
-	var once sync.Once
+	seen, ended := make(chan struct{}), make(chan struct{})
+	var seenOnce, endedOnce sync.Once
 	_, adapter := b143cAdapter(t, func(w http.ResponseWriter, r *http.Request) {
-		once.Do(func() { close(seen) })
+		seenOnce.Do(func() { close(seen) })
 		select {
 		case <-r.Context().Done():
+			endedOnce.Do(func() { close(ended) })
 		case <-time.After(2 * time.Second):
 			b143cReply(t, b143cEngineBody(0, false))(w, r)
 		}
@@ -141,10 +148,21 @@ func TestB143c_AdapterGetMeCanceledInFlight(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
-		<-seen
-		cancel()
+		select {
+		case <-seen:
+			cancel()
+		case <-ctx.Done(): // GetMe returned with no request: the deferred cancel ends this goroutine
+		}
 	}()
+	start := time.Now()
 	got, err := adapter.GetMe(ctx)
+	took := time.Since(start)
 	assert.Nil(t, got, "in-flight request did not cancel")
 	assert.True(t, errors.Is(err, context.Canceled), "in-flight request did not cancel: error %v is not context.Canceled", err)
+	assert.Less(t, took, time.Second, "in-flight request did not cancel: GetMe took %v", took)
+	select {
+	case <-ended:
+	case <-time.After(time.Second):
+		t.Error("in-flight request did not cancel: the server's request context did not end")
+	}
 }

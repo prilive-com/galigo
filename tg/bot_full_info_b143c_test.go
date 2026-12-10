@@ -133,8 +133,8 @@ func b143cFlags() []string {
 // b143cBody is a full BotFullInfo body. Flag k (1..12, spec order) is true when bit j of k is set; inverse flips
 // every flag (TEST-PLAN §1, the flag bodies). j < 0 sets every flag to all.
 func b143cBody(j int, inverse, all bool) map[string]any {
-	m := map[string]any{"id": int64(7000000001), "is_bot": true, "first_name": "Full Info Bot", "username": "full_info_bot",
-		"active_usernames": []string{"full_info_bot", "full_info_alias"}, "inline_query_placeholder": "Search here"}
+	m := map[string]any{"id": int64(7000000001), "is_bot": true, "first_name": "Full Info Bot", "username": "Full_Info_Bot",
+		"active_usernames": []string{"Full_Info_Bot", "Full_Info_Alias"}, "inline_query_placeholder": "Search here"}
 	for i, k := range b143cFlags() {
 		v := all
 		if j >= 0 {

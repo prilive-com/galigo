@@ -1,6 +1,6 @@
 package engine_test
 
-// Bot API 10.5: the testbot adapter and GetMeStep carry BotFullInfo (B-143c, TEST-PLAN rows T9, T9b, T9c, T9d).
+// Bot API 10.5: the testbot adapter and GetMeStep carry BotFullInfo (B-143c, TEST-PLAN rows T9, T9b, T9c, T9d, T9e).
 // Self-contained, so the 386 gate row can build this one file alone.
 
 import (
@@ -9,7 +9,9 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,10 +27,11 @@ var b143cEngineFlags = []string{"can_join_groups", "can_read_all_group_messages"
 	"has_topics_enabled", "allows_users_to_create_topics", "has_topic_sidebar", "can_manage_bots",
 	"supports_join_request_queries"}
 
-// b143cEngineBody: flag k (1..12) is true when bit j of k is set; inverse flips every flag (TEST-PLAN §1).
+// b143cEngineBody: flag k (1..12) is true when bit j of k is set; inverse flips every flag (TEST-PLAN §1). The
+// usernames are mixed case: Telegram keeps their case (c1 O-C1-06).
 func b143cEngineBody(j int, inverse bool) map[string]any {
-	m := map[string]any{"id": int64(7000000001), "is_bot": true, "first_name": "Full Info Bot", "username": "full_info_bot",
-		"active_usernames": []string{"full_info_bot", "full_info_alias"}, "inline_query_placeholder": "Search here"}
+	m := map[string]any{"id": int64(7000000001), "is_bot": true, "first_name": "Full Info Bot", "username": "Full_Info_Bot",
+		"active_usernames": []string{"Full_Info_Bot", "Full_Info_Alias"}, "inline_query_placeholder": "Search here"}
 	for i, k := range b143cEngineFlags {
 		m[k] = ((i+1)>>j&1 == 1) != inverse
 	}
@@ -90,7 +93,7 @@ func TestB143c_GetMeStep(t *testing.T) {
 	assert.Equal(t, "getMe", res.Method)
 	ev, ok := res.Evidence.(map[string]any)
 	require.True(t, ok, "evidence is a map, got %T", res.Evidence)
-	assert.Equal(t, "full_info_bot", ev["username"])
+	assert.Equal(t, "Full_Info_Bot", ev["username"])
 	assert.Equal(t, int64(7000000001), ev["id"])
 	assert.Equal(t, "Full Info Bot", ev["first_name"])
 }
@@ -120,4 +123,28 @@ func TestB143c_AdapterGetMeCanceled(t *testing.T) {
 	assert.Nil(t, got)
 	assert.True(t, errors.Is(err, context.Canceled), "error %v is context.Canceled", err)
 	assert.Equal(t, 0, server.CaptureCount())
+}
+
+// T9e: a context canceled while the request is in flight stops the call (c1 O-C1-07). The server waits for the
+// request's context to end; if it is not canceled, it answers after 2 seconds, and the test fails.
+func TestB143c_AdapterGetMeCanceledInFlight(t *testing.T) {
+	seen := make(chan struct{})
+	var once sync.Once
+	_, adapter := b143cAdapter(t, func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(seen) })
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+			b143cReply(t, b143cEngineBody(0, false))(w, r)
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-seen
+		cancel()
+	}()
+	got, err := adapter.GetMe(ctx)
+	assert.Nil(t, got, "in-flight request did not cancel")
+	assert.True(t, errors.Is(err, context.Canceled), "in-flight request did not cancel: error %v is not context.Canceled", err)
 }

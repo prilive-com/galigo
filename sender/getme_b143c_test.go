@@ -26,10 +26,11 @@ var b143cSenderFlags = []string{"can_join_groups", "can_read_all_group_messages"
 	"has_topics_enabled", "allows_users_to_create_topics", "has_topic_sidebar", "can_manage_bots",
 	"supports_join_request_queries"}
 
-// b143cSenderBody: flag k (1..12) is true when bit j of k is set; inverse flips every flag (TEST-PLAN §1).
+// b143cSenderBody: flag k (1..12) is true when bit j of k is set; inverse flips every flag (TEST-PLAN §1). The
+// usernames are mixed case: Telegram keeps their case (c1 O-C1-06).
 func b143cSenderBody(j int, inverse bool) map[string]any {
-	m := map[string]any{"id": int64(7000000001), "is_bot": true, "first_name": "Full Info Bot", "username": "full_info_bot",
-		"active_usernames": []string{"full_info_bot", "full_info_alias"}, "inline_query_placeholder": "Search here"}
+	m := map[string]any{"id": int64(7000000001), "is_bot": true, "first_name": "Full Info Bot", "username": "Full_Info_Bot",
+		"active_usernames": []string{"Full_Info_Bot", "Full_Info_Alias"}, "inline_query_placeholder": "Search here"}
 	for i, k := range b143cSenderFlags {
 		m[k] = ((i+1)>>j&1 == 1) != inverse
 	}
@@ -62,13 +63,13 @@ func b143cServe(t *testing.T, body map[string]any) (*testutil.MockTelegramServer
 	return server, testutil.NewTestClient(t, server.BaseURL())
 }
 
-func b143cSameJSON(t *testing.T, want map[string]any, got any) {
+func b143cSameJSON(t *testing.T, want map[string]any, got any, msg string) {
 	t.Helper()
 	w, err := json.Marshal(want)
 	require.NoError(t, err)
 	g, err := json.Marshal(got)
 	require.NoError(t, err)
-	assert.JSONEq(t, string(w), string(g))
+	assert.JSONEq(t, string(w), string(g), msg)
 }
 
 // T7: GetMe's result type is *tg.BotFullInfo.
@@ -84,11 +85,11 @@ func TestB143c_GetMeBodies(t *testing.T) {
 			got, err := client.GetMe(context.Background())
 			require.NoError(t, err)
 			require.NotNil(t, got)
-			b143cSameJSON(t, body, got)
+			b143cSameJSON(t, body, got, "getMe response")
 			c := server.LastCapture()
 			require.NotNil(t, c)
 			c.AssertPath(t, "/bot"+testutil.TestToken+"/getMe")
-			assert.JSONEq(t, `{}`, string(c.Body))
+			assert.JSONEq(t, `{}`, string(c.Body), "getMe request body")
 		})
 	}
 }
@@ -114,7 +115,7 @@ func TestB143c_GetMeDecodeChange(t *testing.T) {
 		_, client := b143cServe(t, withLast)
 		got, err := client.GetMe(context.Background())
 		require.NoError(t, err)
-		b143cSameJSON(t, body, got)
+		b143cSameJSON(t, body, got, "getMe response")
 	})
 }
 
@@ -132,7 +133,7 @@ func TestB143c_GetMeUnknownKey(t *testing.T) {
 			_, client := b143cServe(t, extra)
 			got, err := client.GetMe(context.Background())
 			require.NoError(t, err)
-			b143cSameJSON(t, body, got)
+			b143cSameJSON(t, body, got, "getMe response")
 		})
 	}
 }

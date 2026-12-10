@@ -38,8 +38,8 @@ func b143cSenderBody(j int, inverse bool) map[string]any {
 	return m
 }
 
-// b143cSenderBodies: the eight flag bodies, body A (B0 without the three optional keys) and body S1 (B0 with one
-// active username).
+// b143cSenderBodies: the eight flag bodies, body A (B0 without the three optional keys), body S1 (B0 with one
+// active username that is not the username), U0 (B0 without active_usernames) and U1 (B0 without username).
 func b143cSenderBodies() map[string]map[string]any {
 	out := map[string]map[string]any{}
 	for j := range 4 {
@@ -52,8 +52,14 @@ func b143cSenderBodies() map[string]map[string]any {
 	delete(a, "inline_query_placeholder")
 	out["A"] = a
 	s := b143cSenderBody(0, false)
-	s["active_usernames"] = []string{"Full_Info_Bot"}
-	out["S1"] = s // one active username (c2 O-C2-02)
+	s["active_usernames"] = []string{"Full_Info_Alias"}
+	out["S1"] = s // one active username, not the username (c2 O-C2-02, c3 O-C3-01)
+	u0 := b143cSenderBody(0, false)
+	delete(u0, "active_usernames")
+	out["U0"] = u0 // a username and no active_usernames (c3 A-C3-02)
+	u1 := b143cSenderBody(0, false)
+	delete(u1, "username")
+	out["U1"] = u1 // active_usernames and no username (c3 A-C3-02)
 	return out
 }
 
@@ -91,6 +97,9 @@ func TestB143c_GetMeBodies(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			b143cSameJSON(t, body, got, "getMe response")
+			if _, ok := body["active_usernames"]; !ok {
+				assert.Nil(t, got.ActiveUsernames, "getMe typed result: an absent active_usernames stays nil") // c3 A-C3-01
+			}
 			assert.Equal(t, 1, server.CaptureCount(), "getMe requests sent")
 			c := server.LastCapture()
 			require.NotNil(t, c)
@@ -105,12 +114,13 @@ func TestB143c_GetMeDecodeChange(t *testing.T) {
 	t.Run("active_usernames_wrong_type", func(t *testing.T) {
 		body := b143cSenderBody(0, false)
 		body["active_usernames"] = false
-		_, client := b143cServe(t, body)
+		server, client := b143cServe(t, body)
 		got, err := client.GetMe(context.Background())
 		assert.Nil(t, got)
 		var te *json.UnmarshalTypeError
 		require.True(t, errors.As(err, &te), "error %v reaches *json.UnmarshalTypeError", err)
 		assert.Equal(t, "active_usernames", te.Field)
+		assert.Equal(t, 1, server.CaptureCount(), "getMe requests sent") // c3 O-C3-02: no retry on a decode error
 	})
 	t.Run("last_name_wrong_type", func(t *testing.T) {
 		body := b143cSenderBody(0, false)
@@ -118,10 +128,11 @@ func TestB143c_GetMeDecodeChange(t *testing.T) {
 		for k, v := range body {
 			withLast[k] = v
 		}
-		_, client := b143cServe(t, withLast)
+		server, client := b143cServe(t, withLast)
 		got, err := client.GetMe(context.Background())
 		require.NoError(t, err)
 		b143cSameJSON(t, body, got, "getMe response")
+		assert.Equal(t, 1, server.CaptureCount(), "getMe requests sent")
 	})
 }
 
@@ -136,10 +147,11 @@ func TestB143c_GetMeUnknownKey(t *testing.T) {
 			for k, v := range body {
 				extra[k] = v
 			}
-			_, client := b143cServe(t, extra)
+			server, client := b143cServe(t, extra)
 			got, err := client.GetMe(context.Background())
 			require.NoError(t, err)
 			b143cSameJSON(t, body, got, "getMe response")
+			assert.Equal(t, 1, server.CaptureCount(), "getMe requests sent")
 		})
 	}
 }

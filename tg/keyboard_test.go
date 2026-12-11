@@ -34,15 +34,15 @@ func TestBtnWebApp_CreatesWebAppButton(t *testing.T) {
 }
 
 func TestBtnSwitch_CreatesSwitchButton(t *testing.T) {
-	btn := tg.BtnSwitch("Share", "search query")
-	assert.Equal(t, "Share", btn.Text)
-	assert.Equal(t, "search query", btn.SwitchInlineQuery)
+	data, err := json.Marshal(tg.BtnSwitch("Share", "search query"))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"text":"Share","switch_inline_query":"search query"}`, string(data))
 }
 
 func TestBtnSwitchCurrent_CreatesSwitchCurrentButton(t *testing.T) {
-	btn := tg.BtnSwitchCurrent("Search Here", "query")
-	assert.Equal(t, "Search Here", btn.Text)
-	assert.Equal(t, "query", btn.SwitchInlineQueryCurrentChat)
+	data, err := json.Marshal(tg.BtnSwitchCurrent("Search Here", "query"))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"text":"Search Here","switch_inline_query_current_chat":"query"}`, string(data))
 }
 
 func TestBtnLogin_CreatesLoginButton(t *testing.T) {

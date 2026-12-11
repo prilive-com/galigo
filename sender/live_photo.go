@@ -17,7 +17,7 @@ type SendLivePhotoRequest struct {
 	BusinessConnectionID  string              `json:"business_connection_id,omitempty"`
 	ChatID                tg.ChatID           `json:"chat_id,omitempty"`
 	MessageThreadID       int                 `json:"message_thread_id,omitempty"`
-	DirectMessagesTopicID int                 `json:"direct_messages_topic_id,omitempty"`
+	DirectMessagesTopicID int64               `json:"direct_messages_topic_id,omitempty"`
 	LivePhoto             InputFile           `json:"live_photo"`
 	Photo                 InputFile           `json:"photo"`
 	Caption               string              `json:"caption,omitempty"`

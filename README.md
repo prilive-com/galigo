@@ -15,7 +15,7 @@ galigo is designed for high-load environments where reliability matters. Unlike 
 - **Resilient** — Circuit breakers prevent cascading failures; the sender's does not trip on Telegram API errors with a 4xx code or on requests that were not built, the polling client's does not count a `getUpdates` transport error that comes back after the context given to `Start` ended, and the webhook handler's ignores bad requests
 - **Respectful** — Smart rate limiting with per-chat and global limits; `SendMessage` and `SendPhoto` retry a 429, up to `MaxRetries` times, after its `retry_after` (or the backoff wait when it has none)
 - **Secure** — fmt and slog redact the bot token, the webhook secret and the client and config types that hold them, and fmt and slog's text handler redact the payment `ProviderToken` of the invoice requests (JSON still sends it); errors from `http.NewRequestWithContext` and `http.Client.Do` are scrubbed of the token (some paths still print a secret: see [SECURITY.md](.github/SECURITY.md)); TLS 1.2+ enforced
-- **Broad** — most of the Telegram Bot API up to 10.4, including Stars, Gifts, Business, and Forum Topics
+- **Broad** — most of the Telegram Bot API up to 10.5, including Stars, Gifts, Business, and Forum Topics
 - **Flexible** — Use the unified Bot type or import only `sender/` or `receiver/` packages
 - **Modern** — Built for Go 1.27+ with generics, iterators, and structured logging
 
@@ -98,7 +98,7 @@ func main() {
 | Component | Version | Notes |
 |-----------|---------|-------|
 | **Go** | 1.27+ | Uses generics, iter.Seq, log/slog |
-| **Telegram Bot API** | 8.0–10.4 | Stars, Gifts, Business, Checklists, Member Tags, Message Streaming, Managed Bots, Live Photos, Poll Media, Rich Messages (expandable quotations: the 10.5 shape), Bot settings (`setMySettings`, 10.5), Ephemeral Messages, Communities, Widgets, TON Wallet, Share Themes |
+| **Telegram Bot API** | 8.0–10.5 | Stars, Gifts, Business, Checklists, Member Tags, Message Streaming, Managed Bots, Live Photos, Poll Media, Rich Messages (expandable quotations: the 10.5 shape), Bot settings (`setMySettings`, 10.5), Ephemeral Messages, Communities, Widgets, TON Wallet, Share Themes |
 | **Platforms** | Linux, macOS, Windows | Pure Go, no CGO |
 
 ### Supported API Methods

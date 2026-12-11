@@ -470,7 +470,7 @@ func TestAPI101D_RequestShapes(t *testing.T) {
 		{"BusinessConnectionID", "string", "business_connection_id,omitempty"},
 		{"ChatID", "interface {}", "chat_id,omitempty"}, // B-65 65a: optional for an ephemeral reply (Bot API 10.4)
 		{"MessageThreadID", "int", "message_thread_id,omitempty"},
-		{"DirectMessagesTopicID", "int", "direct_messages_topic_id,omitempty"},
+		{"DirectMessagesTopicID", "int64", "direct_messages_topic_id,omitempty"},
 		{"RichMessage", "tg.InputRichMessage", "rich_message"},
 		{"DisableNotification", "bool", "disable_notification,omitempty"},
 		{"ProtectContent", "bool", "protect_content,omitempty"},

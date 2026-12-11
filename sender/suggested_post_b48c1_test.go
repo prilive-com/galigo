@@ -93,7 +93,7 @@ func b48c1Calls() []b48c1Call {
 			case "photo-id":
 				live, photo = "upload", "json"
 			}
-			return b48c1Err(c.SendLivePhoto(ctx, sender.SendLivePhotoRequest{ChatID: chat, LivePhoto: b48c1File(live, "l.mp4"), Photo: b48c1File(photo, "l.jpg"), DirectMessagesTopicID: int(topic), SuggestedPostParameters: spp}))
+			return b48c1Err(c.SendLivePhoto(ctx, withTopic(sender.SendLivePhotoRequest{ChatID: chat, LivePhoto: b48c1File(live, "l.mp4"), Photo: b48c1File(photo, "l.jpg"), SuggestedPostParameters: spp}, topic)))
 		}},
 		{"sendAudio", sender.SendAudioRequest{}, thumb, func(ctx context.Context, c *sender.Client, up string, chat int64, spp *tg.SuggestedPostParameters, topic int64) error {
 			th := b48c1Thumb(up, "t.jpg") // a second file: the thumbnail
@@ -146,31 +146,13 @@ func b48c1Calls() []b48c1Call {
 			case "upload-ptr":
 				rich.Media = []tg.InputRichMessageMedia{{ID: "p", Media: &m}}
 			}
-			return b48c1Err(c.SendRichMessage(ctx, sender.SendRichMessageRequest{ChatID: chat, RichMessage: rich, DirectMessagesTopicID: int(topic), SuggestedPostParameters: spp}))
+			return b48c1Err(c.SendRichMessage(ctx, withTopic(sender.SendRichMessageRequest{ChatID: chat, RichMessage: rich, SuggestedPostParameters: spp}, topic)))
 		}},
 		{"sendInvoice", sender.SendInvoiceRequest{}, jsonOnly, func(ctx context.Context, c *sender.Client, _ string, chat int64, spp *tg.SuggestedPostParameters, topic int64) error {
 			return b48c1Err(c.SendInvoice(ctx, sender.SendInvoiceRequest{ChatID: chat, Title: "t", Description: "d", Payload: "p", Currency: "XTR",
 				Prices: []tg.LabeledPrice{{Label: "l", Amount: 1}}, DirectMessagesTopicID: topic, SuggestedPostParameters: spp}))
 		}},
 	}
-}
-
-// b48c1TopicType is the Go type of DirectMessagesTopicID: int64, except the two fields released as int in v0.10.2
-// (B-84 asks the owner whether to change them).
-func b48c1TopicType(method string) string {
-	if method == "sendLivePhoto" || method == "sendRichMessage" {
-		return "int"
-	}
-	return "int64"
-}
-
-// b48c1BigTopic is the largest test topic id the field holds on every platform: 2^40 for int64 (the spec allows up
-// to 52 significant bits), 2^31-1 for an int.
-func b48c1BigTopic(method string) int64 {
-	if b48c1TopicType(method) == "int" {
-		return 1<<31 - 1
-	}
-	return 1 << 40
 }
 
 // T-list: the call table is the spec's method list, in order.
@@ -232,7 +214,7 @@ func TestB48C1_RequestFields(t *testing.T) {
 			rt := reflect.TypeOf(c.req)
 			for _, want := range []struct{ name, typ, tag string }{
 				{"SuggestedPostParameters", "*tg.SuggestedPostParameters", "suggested_post_parameters,omitempty"},
-				{"DirectMessagesTopicID", b48c1TopicType(c.method), "direct_messages_topic_id,omitempty"},
+				{"DirectMessagesTopicID", "int64", "direct_messages_topic_id,omitempty"}, // B-84: int64 in all 19
 			} {
 				f, ok := rt.FieldByName(want.name)
 				require.True(t, ok, "%s has no %s", rt.Name(), want.name)
@@ -418,33 +400,51 @@ const (
 func TestB48C1_Wire(t *testing.T) {
 	soon := time.Now().Unix() + 60 // inside the server's 300 s minimum: the client must still send it
 	soonJSON := `{"send_date":` + strconv.FormatInt(soon, 10) + `}`
+	seen := map[string]bool{} // the b48c1Mixed keys a mixed path used (B-86)
 	for _, c := range b48c1Calls() {
 		for _, up := range c.paths {
 			wantType := "application/json"
 			if up != "json" {
 				wantType = "multipart/form-data"
 			}
-			for _, r := range []struct {
+			// B-86: a mixed path (one file by id, one uploaded), told from the fixtures, must have its b48c1Mixed entry,
+			// and every entry must be used, so a key typo cannot turn its check off.
+			mixed := up == "thumb-upload" || up == "live-id" || up == "photo-id"
+			m, ok := b48c1Mixed[c.method+"/"+up]
+			if mixed {
+				require.True(t, ok, "b48c1Mixed has no %s/%s", c.method, up)
+				seen[c.method+"/"+up] = true
+			}
+			type wireRow struct {
 				name  string
 				spp   *tg.SuggestedPostParameters
 				topic int64  // 0 = the key is absent
 				want  string // the parameter's JSON; "" = the key is absent
 				chat  int64  // zero: the shared test chat id
-			}{
-				{"full", b48c1Full, b48c1BigTopic(c.method), b48c1FullJSON, 0},
+			}
+			rows := []wireRow{
+				{"full", b48c1Full, b82Topic, b48c1FullJSON, 0},
 				{"empty", &tg.SuggestedPostParameters{}, 7, `{}`, 0},
 				{"none", nil, 0, "", 0},
 				{"spp_only", b48c1Bad, 0, b48c1BadJSON, 0},
-				{"topic_only", nil, b48c1BigTopic(c.method), "", 0},
+				{"topic_only", nil, b82Topic, "", 0},
 				{"price_only", b48c1PriceOnly, 0, b48c1PriceOnlyJSON, 0},
 				{"date_only", b48c1DateOnly, 0, b48c1DateOnlyJSON, 0},
 				{"ton_low", b48c1TONLow, 0, b48c1TONLowJSON, 0},
 				{"xtr_high", b48c1XTRHigh, 0, b48c1XTRHighJSON, 0},
 				{"zero_price", b48c1ZeroCost, 0, b48c1ZeroCostJSON, 0},
 				{"near_date", &tg.SuggestedPostParameters{SendDate: soon}, 0, soonJSON, 0},
-				{"ton_high", b48c1TONHigh, 0, b48c1TONHighJSON, 0},                                    // above the TON maximum
-				{"channel_chat", b48c1Full, b48c1BigTopic(c.method), b48c1FullJSON, b48c1ChannelChat}, // a channel chat id
-			} {
+				{"ton_high", b48c1TONHigh, 0, b48c1TONHighJSON, 0},                     // above the TON maximum
+				{"channel_chat", b48c1Full, b82Topic, b48c1FullJSON, b48c1ChannelChat}, // a channel chat id
+			}
+			if c.method == "sendLivePhoto" || c.method == "sendRichMessage" { // B-84: the two fields that were int
+				rows = append(rows,
+					wireRow{"topic_2p31p1", b48c1Full, 1<<31 + 1, b48c1FullJSON, 0}, // above 32-bit int, with a parameter
+					wireRow{"topic_2p32p1", nil, 1<<32 + 1, "", 0},
+					wireRow{"topic_max", nil, b82TopicMax, "", 0}, // all 52 bits
+				)
+			}
+			for _, r := range rows {
 				t.Run(c.method+"/"+up+"/"+r.name, func(t *testing.T) {
 					chat := r.chat
 					if chat == 0 {
@@ -456,7 +456,7 @@ func TestB48C1_Wire(t *testing.T) {
 					assert.Equal(t, strconv.FormatInt(chat, 10), args["chat_id"], "the chat id unchanged")
 					assert.Equal(t, wantType, mediaType)
 					assert.Len(t, files, b48c1Files(c.method, up), "file parts")
-					if m, ok := b48c1Mixed[c.method+"/"+up]; ok { // which file is the upload and which goes by id
+					if mixed { // which file is the upload and which goes by id
 						assert.Contains(t, files, m.upload, "the uploaded part")
 						assert.Equal(t, m.id, args[m.idField], "the file sent by id")
 					}
@@ -482,6 +482,7 @@ func TestB48C1_Wire(t *testing.T) {
 			}
 		}
 	}
+	assert.Len(t, seen, len(b48c1Mixed), "every b48c1Mixed key names a mixed path")
 }
 
 // b48c1WireCall is wireCall that also returns the raw top-level values of a JSON body (nil for a form body).

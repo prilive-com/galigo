@@ -518,7 +518,13 @@ func b194RunEnd(t *testing.T, ctor string, h2 bool, site string, e b194End,
 	if e.deadline {
 		asyncEnd = nil
 	}
-	c := b194New(t, ctor, s.srv.URL, s.client(wrap, 0), b194NeverTrip(), 0)
+	hc := s.client(wrap, 0)
+	if ctor == "config" {
+		// The production shape (c1: A-C1-02): with Client.Timeout set, net/http gives the request its own child
+		// context (net/http/client.go:365-374), so the transport's error comes from that child, not from ctx.
+		hc.Timeout = 5 * time.Second
+	}
+	c := b194New(t, ctor, s.srv.URL, hc, b194NeverTrip(), 0)
 	if asyncEnd == nil && site == b194SiteDo && !e.deadline {
 		t.Fatal("a Do-site row needs an end")
 	}
@@ -770,7 +776,6 @@ func TestB194CallerDeadlineShorter(t *testing.T) {
 		assert.Equal(t, gobreaker.Counts{Requests: uint32(i), TotalExclusions: uint32(i)}, c.breaker.Counts(), "call %d", i)
 	}
 	err := b194Call(t, c, context.Background())
-	_ = err
 	assert.NotErrorIs(t, err, tg.ErrCircuitOpen, "the 4th call is not refused")
 	assert.Equal(t, int32(4), s.hits.Load(), "the 4th call was sent")
 }
@@ -792,7 +797,8 @@ func TestB194HalfOpenProbeEnded(t *testing.T) {
 		ReadyToTrip: func(c gobreaker.Counts) bool { return c.ConsecutiveFailures >= 1 }}
 	c := b194New(t, "new", "http://b194.invalid", &http.Client{Transport: rt}, cb, 0)
 	require.Error(t, b194Call(t, c, context.Background()))
-	require.Equal(t, gobreaker.StateOpen, c.breaker.State())
+	// The 502 opened the breaker; after its 100 ms Timeout it may already read as half-open (c1: O-C1-03), never closed.
+	require.NotEqual(t, gobreaker.StateClosed, c.breaker.State(), "the 502 opened the breaker")
 	deadline := time.Now().Add(b194Wait)
 	for c.breaker.State() != gobreaker.StateHalfOpen {
 		require.True(t, time.Now().Before(deadline), "the breaker did not become half-open")
@@ -813,22 +819,36 @@ func TestB194HalfOpenProbeEnded(t *testing.T) {
 }
 
 func TestB194Constructors(t *testing.T) {
-	// B4: both constructors exclude the caller's end.
+	// B4: both constructors exclude the caller's end, at both sites; the config rows use a client with Timeout set
+	// (the production shape, see b194RunEnd).
 	ends := b194Ends()
 	for _, ctor := range []string{"new", "config"} {
 		for _, row := range []struct {
 			e  b194End
 			h2 bool
 		}{{ends[0], true}, {ends[2], false}} {
-			t.Run(fmt.Sprintf("%s/%s/h2=%v", ctor, row.e.name, row.h2), func(t *testing.T) {
-				c, _ := b194RunEnd(t, ctor, row.h2, b194SiteDo, row.e, func(c *Client, ctx context.Context) error {
-					_, err := c.GetMe(ctx)
-					return err
+			for _, site := range []string{b194SiteDo, b194SiteRead} {
+				t.Run(fmt.Sprintf("%s/%s/h2=%v/%s", ctor, row.e.name, row.h2, strings.TrimSuffix(site, ": ")), func(t *testing.T) {
+					c, _ := b194RunEnd(t, ctor, row.h2, site, row.e, func(c *Client, ctx context.Context) error {
+						_, err := c.GetMe(ctx)
+						return err
+					})
+					assert.Equal(t, b194X, c.breaker.Counts())
 				})
-				assert.Equal(t, b194X, c.breaker.Counts())
-			})
+			}
 		}
 	}
+}
+
+func TestB194CycleCause(t *testing.T) {
+	// c1 (O-C1-01): on HTTP/1.1 the error holds the caller's cause, which joins a 403 API error and an error whose
+	// Unwrap returns itself. The call returns (the walk stops at the cause) and the caller's end is not counted.
+	e := b194End{name: "C10-cancel-cause-cycle", make: b194CancelCause(errors.Join(b194API403, &b194Loop{}))}
+	c, _ := b194RunEnd(t, "new", false, b194SiteDo, e, func(c *Client, ctx context.Context) error {
+		_, err := c.GetMe(ctx)
+		return err
+	})
+	assert.Equal(t, b194X, c.breaker.Counts())
 }
 
 func TestB194ReadyToTripCounts(t *testing.T) {

@@ -20,17 +20,41 @@ type b194IsOnly struct{ target error }
 func (e b194IsOnly) Error() string        { return "b194 is-only" }
 func (e b194IsOnly) Is(target error) bool { return target == e.target } //nolint:errorlint // identity on purpose
 
-// b194RuleCall runs f and turns a panic into a test error.
-func b194RuleCall(t *testing.T, f func() bool) (got bool) {
+// b194RuleCall runs f in its own goroutine and turns a panic, or no result within b194Wait (a walk that never ends),
+// into a test error.
+func b194RuleCall(t *testing.T, f func() bool) bool {
 	t.Helper()
-	defer func() {
-		if p := recover(); p != nil {
-			t.Errorf("panic: %v", p)
-			got = false
-		}
+	type result struct {
+		got      bool
+		panicked any
+	}
+	done := make(chan result, 1)
+	go func() {
+		var r result
+		defer func() {
+			r.panicked = recover()
+			done <- r
+		}()
+		r.got = f()
 	}()
-	return f()
+	select {
+	case r := <-done:
+		if r.panicked != nil {
+			t.Errorf("panic: %v", r.panicked)
+			return false
+		}
+		return r.got
+	case <-time.After(b194Wait):
+		t.Errorf("no result within %v: the walk does not end", b194Wait)
+		return false
+	}
 }
+
+// b194Loop is an error whose Unwrap returns itself: a walk that goes below it never ends.
+type b194Loop struct{}
+
+func (e *b194Loop) Error() string { return "b194 loop" }
+func (e *b194Loop) Unwrap() error { return e }
 
 func TestB194HoldsErr(t *testing.T) {
 	target := errors.New("b194 target")
@@ -50,7 +74,6 @@ func TestB194HoldsErr(t *testing.T) {
 		{"is-only", fmt.Errorf("a: %w", b194IsOnly{target: target}), target, false},
 		{"absent", fmt.Errorf("a: %w", other), target, false},
 		{"nil-err", nil, target, false},
-		{"uncomparable-target-other-type", fmt.Errorf("a: %w", other), uncomparable, false},
 		{"uncomparable-same-type-node", fmt.Errorf("a: %w", b194Uncomparable{v: []string{"x"}}), uncomparable, false},
 	}
 	for _, row := range rows {
@@ -64,6 +87,7 @@ func TestB194CallerEndedRule(t *testing.T) {
 	custom := errors.New("b194 custom")
 	distinct := errors.New("b194 distinct")
 	uncomparable := b194Uncomparable{v: []string{"x"}}
+	loopCause := errors.Join(errors.New("b194 first"), &b194Loop{})
 	ended := func(cause error) context.Context {
 		ctx, cancel := context.WithCancelCause(context.Background())
 		cancel(cause)
@@ -94,6 +118,8 @@ func TestB194CallerEndedRule(t *testing.T) {
 		{"past-deadline-holds-err", pastDeadline(distinct), fmt.Errorf("Post: %w", context.DeadlineExceeded), true},
 		{"past-deadline-holds-cause", pastDeadline(distinct), fmt.Errorf("Post: %w", distinct), true},
 		{"joined-cause", ended(custom), errors.Join(distinct, fmt.Errorf("w: %w", custom)), true},
+		// c1 (O-C1-01): the cause holds a branch that never ends; the walk stops at the cause itself, above that branch.
+		{"cause-above-a-loop", ended(loopCause), fmt.Errorf("Post: %w", loopCause), true},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

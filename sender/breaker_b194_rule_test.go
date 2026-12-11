@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,6 +57,35 @@ type b194Loop struct{}
 func (e *b194Loop) Error() string { return "b194 loop" }
 func (e *b194Loop) Unwrap() error { return e }
 
+// b194PanicUnwrap is an error whose Unwrap panics (a nil pointer), like a wrapper with a nil field.
+type b194PanicUnwrap struct{ inner *error }
+
+func (e b194PanicUnwrap) Error() string { return "b194 panic unwrap" }
+func (e b194PanicUnwrap) Unwrap() error { return *e.inner }
+
+// b194UncWrap cannot be compared with == (a slice field) and wraps inner.
+type b194UncWrap struct {
+	v     []string
+	inner error
+}
+
+func (e b194UncWrap) Error() string { return "b194 uncomparable wrapper" }
+func (e b194UncWrap) Unwrap() error { return e.inner }
+
+// b194LateCtx is a context whose Err returns nil on its first call and context.Canceled after it: a cancel that
+// lands between two reads. It is not a cancelCtx, so context.Cause calls its Err again.
+type b194LateCtx struct {
+	context.Context
+	reads atomic.Int32
+}
+
+func (c *b194LateCtx) Err() error {
+	if c.reads.Add(1) == 1 {
+		return nil
+	}
+	return context.Canceled
+}
+
 func TestB194HoldsErr(t *testing.T) {
 	target := errors.New("b194 target")
 	other := errors.New("b194 other")
@@ -75,6 +105,13 @@ func TestB194HoldsErr(t *testing.T) {
 		{"absent", fmt.Errorf("a: %w", other), target, false},
 		{"nil-err", nil, target, false},
 		{"uncomparable-same-type-node", fmt.Errorf("a: %w", b194Uncomparable{v: []string{"x"}}), uncomparable, false},
+		// c2 (O-C2-01): an earlier branch never ends; the walk still reaches the target in a later branch.
+		{"cause-after-a-loop", errors.Join(other, &b194Loop{}, target), target, true},
+		{"loop-no-match", &b194Loop{}, target, false},
+		// c2: the target sits below a branch that comes before a loop.
+		{"cause-below-before-a-loop", errors.Join(other, fmt.Errorf("w: %w", target), &b194Loop{}), target, true},
+		// c2 (O-C2-02): an earlier branch's Unwrap panics; its siblings are still walked.
+		{"panic-sibling", errors.Join(other, b194PanicUnwrap{}, target), target, true},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -120,6 +157,12 @@ func TestB194CallerEndedRule(t *testing.T) {
 		{"joined-cause", ended(custom), errors.Join(distinct, fmt.Errorf("w: %w", custom)), true},
 		// c1 (O-C1-01): the cause holds a branch that never ends; the walk stops at the cause itself, above that branch.
 		{"cause-above-a-loop", ended(loopCause), fmt.Errorf("Post: %w", loopCause), true},
+		// c2 (A-C2-02): comparing the node with the cause panics (same type, a slice field); that one compare is no
+		// match, and the walk goes on to the caller's ctx.Err() below the node.
+		{"uncomparable-before-the-end", ended(b194UncWrap{v: []string{"1"}}),
+			fmt.Errorf("Post: %w", b194UncWrap{v: []string{"2"}, inner: context.Canceled}), true},
+		// c2 (O-C2-04): the first ctx.Err() read is nil, a later one is not: the caller had not ended at the read.
+		{"late-cancel", &b194LateCtx{Context: context.Background()}, fmt.Errorf("Post: %w", context.Canceled), false},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

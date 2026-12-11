@@ -816,6 +816,9 @@ func TestB194HalfOpenProbeEnded(t *testing.T) {
 	// A 502 in half-open opens the breaker; after its 100 ms Timeout it can already read as half-open again, but never
 	// as closed.
 	assert.NotEqual(t, gobreaker.StateClosed, c.breaker.State(), "a 502 in half-open does not close the breaker")
+	// c2 (O-C2-06): the 502 reopened the breaker, which starts a new generation with zero counts; a 502 wrongly
+	// excluded in half-open would leave {Requests: 2, TotalExclusions: 2}.
+	assert.Equal(t, gobreaker.Counts{}, c.breaker.Counts(), "the 502 started a new generation")
 }
 
 func TestB194Constructors(t *testing.T) {
@@ -849,6 +852,31 @@ func TestB194CycleCause(t *testing.T) {
 		return err
 	})
 	assert.Equal(t, b194X, c.breaker.Counts())
+}
+
+func TestB194BadSibling(t *testing.T) {
+	// c2 (O-C2-01, O-C2-02): a custom transport cancels the caller and returns a join whose middle branch never ends
+	// or panics in Unwrap, and whose last branch is the caller's own ctx.Err(). The call returns, does not panic, and
+	// the caller's end is not counted.
+	for _, row := range []struct {
+		name string
+		bad  error
+	}{{"loop", &b194Loop{}}, {"panic", b194PanicUnwrap{}}} {
+		t.Run(row.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			rt := b194RT(func(*http.Request) (*http.Response, error) {
+				cancel()
+				return nil, errors.Join(b194API403, row.bad, ctx.Err())
+			})
+			c := b194New(t, "new", "http://b194.invalid", &http.Client{Transport: rt}, CircuitBreakerSettings{}, 0)
+			assert.True(t, b194RuleCall(t, func() bool {
+				_, err := c.GetMe(ctx)
+				return err != nil
+			}), "the call returns an error")
+			assert.Equal(t, b194X, c.breaker.Counts())
+		})
+	}
 }
 
 func TestB194ReadyToTripCounts(t *testing.T) {

@@ -11,7 +11,7 @@ type SendRichMessageRequest struct {
 	BusinessConnectionID  string              `json:"business_connection_id,omitempty"`
 	ChatID                tg.ChatID           `json:"chat_id,omitempty"`
 	MessageThreadID       int                 `json:"message_thread_id,omitempty"`
-	DirectMessagesTopicID int                 `json:"direct_messages_topic_id,omitempty"`
+	DirectMessagesTopicID int64               `json:"direct_messages_topic_id,omitempty"`
 	RichMessage           tg.InputRichMessage `json:"rich_message"`
 	DisableNotification   bool                `json:"disable_notification,omitempty"`
 	ProtectContent        bool                `json:"protect_content,omitempty"`

@@ -856,8 +856,8 @@ func TestB194CycleCause(t *testing.T) {
 
 func TestB194BadSibling(t *testing.T) {
 	// c2 (O-C2-01, O-C2-02): a custom transport cancels the caller and returns a join whose middle branch never ends
-	// or panics in Unwrap, and whose last branch is the caller's own ctx.Err(). The call returns, does not panic, and
-	// the caller's end is not counted.
+	// or panics in Unwrap, and whose last branch wraps the caller's own ctx.Err() (c3: one level below, so it is found
+	// only after a sibling is unwrapped). The call returns, does not panic, and the caller's end is not counted.
 	for _, row := range []struct {
 		name string
 		bad  error
@@ -867,7 +867,7 @@ func TestB194BadSibling(t *testing.T) {
 			defer cancel()
 			rt := b194RT(func(*http.Request) (*http.Response, error) {
 				cancel()
-				return nil, errors.Join(b194API403, row.bad, ctx.Err())
+				return nil, errors.Join(b194API403, row.bad, fmt.Errorf("transport: %w", ctx.Err()))
 			})
 			c := b194New(t, "new", "http://b194.invalid", &http.Client{Transport: rt}, CircuitBreakerSettings{}, 0)
 			assert.True(t, b194RuleCall(t, func() bool {

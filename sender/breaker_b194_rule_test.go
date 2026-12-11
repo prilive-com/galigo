@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -63,6 +64,27 @@ type b194PanicUnwrap struct{ inner *error }
 func (e b194PanicUnwrap) Error() string { return "b194 panic unwrap" }
 func (e b194PanicUnwrap) Unwrap() error { return *e.inner }
 
+// b194Block is an error whose Unwrap blocks until release is closed.
+type b194Block struct{ release chan struct{} }
+
+func (e b194Block) Error() string { return "b194 block" }
+func (e b194Block) Unwrap() error { <-e.release; return nil }
+
+// b194NilWrap is an error whose Unwrap returns nil: it has no child.
+type b194NilWrap struct{}
+
+func (b194NilWrap) Error() string { return "b194 nil wrap" }
+func (b194NilWrap) Unwrap() error { return nil }
+
+// b194Chain returns a chain of n errors whose last error is target.
+func b194Chain(n int, target error) error {
+	err := target
+	for range n - 1 {
+		err = fmt.Errorf("w: %w", err)
+	}
+	return err
+}
+
 // b194UncWrap cannot be compared with == (a slice field) and wraps inner.
 type b194UncWrap struct {
 	v     []string
@@ -90,6 +112,12 @@ func TestB194HoldsErr(t *testing.T) {
 	target := errors.New("b194 target")
 	other := errors.New("b194 other")
 	uncomparable := b194Uncomparable{v: []string{"x"}}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	nilWraps := make([]error, 500)
+	for i := range nilWraps {
+		nilWraps[i] = b194NilWrap{}
+	}
 	rows := []struct {
 		name   string
 		err    error
@@ -111,7 +139,16 @@ func TestB194HoldsErr(t *testing.T) {
 		// c2: the target sits below a branch that comes before a loop.
 		{"cause-below-before-a-loop", errors.Join(other, fmt.Errorf("w: %w", target), &b194Loop{}), target, true},
 		// c2 (O-C2-02): an earlier branch's Unwrap panics; its siblings are still walked.
-		{"panic-sibling", errors.Join(other, b194PanicUnwrap{}, target), target, true},
+		{"panic-sibling", errors.Join(other, b194PanicUnwrap{}, fmt.Errorf("w: %w", target)), target, true},
+		// c3: the target sits one level below a loop that comes first.
+		{"cause-below-after-a-loop", errors.Join(&b194Loop{}, fmt.Errorf("w: %w", target)), target, true},
+		// c3 (O-C3-02): the target is found with its siblings, before the blocking sibling is unwrapped.
+		{"blocking-sibling", errors.Join(other, b194Block{release: release}, target), target, true},
+		// c3 (O-C3-03): nil children are not counted: 1000 errors that are not nil, the target last.
+		{"nil-children-not-counted", errors.Join(append(nilWraps, b194Chain(499, target))...), target, true},
+		// c3 (A-C3-03): at most errWalkLimit (1000) errors are compared.
+		{"limit-1000", b194Chain(1000, target), target, true},
+		{"limit-1001", b194Chain(1001, target), target, false},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -169,4 +206,21 @@ func TestB194CallerEndedRule(t *testing.T) {
 			assert.Equal(t, row.want, b194RuleCall(t, func() bool { return callerEnded(row.ctx, row.raw) }))
 		})
 	}
+}
+
+func TestB194WalkMemory(t *testing.T) {
+	// c3 (O-C3-01, A-C3-02): a very wide error tree is not copied into the walk's queue: the queue holds at most
+	// errWalkLimit errors.
+	wide := make([]error, 1<<20)
+	for i := range wide {
+		wide[i] = b194NilWrap{}
+	}
+	err := errors.Join(wide...)
+	target := errors.New("b194 target")
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got := holdsErr(err, target)
+	runtime.ReadMemStats(&after)
+	assert.False(t, got)
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20), "bytes allocated by the walk")
 }

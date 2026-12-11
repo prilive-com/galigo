@@ -48,8 +48,10 @@ type CircuitBreakerSettings struct {
 	Timeout time.Duration
 
 	// ReadyToTrip determines if breaker should trip based on failure counts. It is called after a failure.
-	// A request that was not built (B-81) is excluded: Counts.Requests includes it (as before), Counts.TotalExclusions
-	// counts it, and it is not in TotalFailures and neither adds to nor resets the consecutive counts.
+	// A request that was not built (B-81) and a request that ended because the caller's own context ended (B-194) are
+	// excluded: Counts.Requests includes them, Counts.TotalExclusions counts them, and they are not in TotalFailures
+	// and neither add to nor reset the consecutive counts. galigo's own timeouts (dial, TLS handshake, response
+	// header, RequestTimeout) are failures.
 	// If nil, the constructor uses DefaultCircuitBreakerSettings() for every field, not only this one; its ReadyToTrip
 	// trips when Requests - TotalExclusions is at least 3 and 50% of them failed (that count also has the requests that
 	// are still in progress, including one still being built).
@@ -63,7 +65,8 @@ func DefaultCircuitBreakerSettings() CircuitBreakerSettings {
 		Interval:    60 * time.Second,
 		Timeout:     30 * time.Second,
 		ReadyToTrip: func(counts gobreaker.Counts) bool {
-			// A request the breaker excluded (a request that was not built, B-81) is not in the ratio.
+			// A request the breaker excluded (a request that was not built, B-81, or one the caller's own context
+			// ended, B-194) is not in the ratio.
 			sent := counts.Requests - min(counts.TotalExclusions, counts.Requests)
 			if sent < 3 {
 				return false
@@ -271,7 +274,7 @@ func New(token string, opts ...Option) (*Client, error) {
 		Timeout:      c.breakerSettings.Timeout,
 		ReadyToTrip:  c.breakerSettings.ReadyToTrip,
 		IsSuccessful: isBreakerSuccess,
-		IsExcluded:   isRequestBuildError,
+		IsExcluded:   isBreakerExcluded,
 		OnStateChange: func(name string, from, to gobreaker.State) {
 			c.logger.Info("circuit breaker state changed",
 				"name", name,
@@ -332,7 +335,7 @@ func NewFromConfig(cfg Config, opts ...Option) (*Client, error) {
 		Timeout:      c.breakerSettings.Timeout,
 		ReadyToTrip:  c.breakerSettings.ReadyToTrip,
 		IsSuccessful: isBreakerSuccess,
-		IsExcluded:   isRequestBuildError,
+		IsExcluded:   isBreakerExcluded,
 	})
 
 	// P1.2: Start chat limiter cleanup goroutine
@@ -633,7 +636,8 @@ func (c *Client) sendPhotoOnce(ctx context.Context, req SendPhotoRequest) (*tg.M
 // executeRequest runs one request for every method except SendMessage and SendPhoto. When the breaker refuses the
 // request (open, or half-open at its probe limit), no request is sent and the error is tg.ErrCircuitOpen with
 // gobreaker's sentinel in the chain (B-212). Only a refusal is the sentinel itself: doRequest returns a
-// *requestBuildError, a fmt.Errorf("...: %w") wrapper, ErrResponseTooLarge or a *tg.APIError, and the limiters return
+// *requestBuildError, a fmt.Errorf("...: %w") wrapper (executeRaw removes the B-194 mark from it), ErrResponseTooLarge
+// or a *tg.APIError, and the limiters return
 // their own error or ctx.Err() (Canceled or DeadlineExceeded). Any other error is returned as it is, even if it holds
 // a sentinel.
 func (c *Client) executeRequest(ctx context.Context, method string, payload any, chatIDs ...string) (*apiResponse, error) {
@@ -646,7 +650,8 @@ func (c *Client) executeRequest(ctx context.Context, method string, payload any,
 
 // executeRaw waits on the rate limiters and runs the request through the breaker; a refusal is gobreaker's sentinel
 // as it is. sendMessageOnce and sendPhotoOnce use it and keep their own, older rule (any error that holds a sentinel
-// is wrapped in ErrCircuitOpen; B-217).
+// is wrapped in ErrCircuitOpen; B-217). It removes the B-194 mark (*callerEndedError) that tells the breaker the
+// caller's own context ended, so every caller gets the error doRequest made.
 func (c *Client) executeRaw(ctx context.Context, method string, payload any, chatIDs ...string) (*apiResponse, error) {
 	// Every request waits on the global limiter; a request with a chat id
 	// also waits on that chat's limiter first (B-51).
@@ -657,9 +662,13 @@ func (c *Client) executeRaw(ctx context.Context, method string, payload any, cha
 	} else if err := c.globalLimiter.Wait(ctx); err != nil {
 		return nil, err
 	}
-	return c.breaker.Execute(func() (*apiResponse, error) {
+	resp, err := c.breaker.Execute(func() (*apiResponse, error) {
 		return c.doRequest(ctx, method, payload)
 	})
+	if ce, ok := err.(*callerEndedError); ok { //nolint:errorlint // only the top level: doRequest returns the mark itself
+		err = ce.err
+	}
+	return resp, err
 }
 
 func (c *Client) doRequest(ctx context.Context, method string, payload any) (*apiResponse, error) {
@@ -718,7 +727,12 @@ func (c *Client) doRequest(ctx context.Context, method string, payload any) (*ap
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", scrub.TokenFromError(err, c.config.Token))
+		ended := callerEnded(ctx, err) // before the text is made: making it may run the caller's code (B-194)
+		err = fmt.Errorf("request failed: %w", scrub.TokenFromError(err, c.config.Token))
+		if ended {
+			return nil, &callerEndedError{err}
+		}
+		return nil, err
 	}
 	defer resp.Body.Close()
 
@@ -726,7 +740,12 @@ func (c *Client) doRequest(ctx context.Context, method string, payload any) (*ap
 	limitedReader := io.LimitReader(resp.Body, maxResponseSize+1)
 	body, err := io.ReadAll(limitedReader)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", scrub.TokenFromError(err, c.config.Token))
+		ended := callerEnded(ctx, err) // before the text is made, and before the deferred Body.Close (B-194)
+		err = fmt.Errorf("failed to read response: %w", scrub.TokenFromError(err, c.config.Token))
+		if ended {
+			return nil, &callerEndedError{err}
+		}
+		return nil, err
 	}
 
 	if int64(len(body)) > maxResponseSize {
@@ -939,7 +958,7 @@ func (c *Client) parseMessage(resp *apiResponse) (*tg.Message, error) {
 }
 
 // requestBuildError marks an error made before the request is sent: the payload or the request URL does not build
-// (B-81). The breaker excludes it (isRequestBuildError), and withRetry does not retry it (B-209). It holds the error
+// (B-81). The breaker excludes it (isBreakerExcluded), and withRetry does not retry it (B-209). It holds the error
 // that fmt.Errorf("<what failed>: %w", cause) made, as before B-81: the text is made once, when the error is made, and
 // one Unwrap reaches the cause.
 type requestBuildError struct{ err error }
@@ -947,8 +966,8 @@ type requestBuildError struct{ err error }
 func (e *requestBuildError) Error() string { return e.err.Error() }
 func (e *requestBuildError) Unwrap() error { return errors.Unwrap(e.err) }
 
-// isRequestBuildError is the breaker's IsExcluded rule (B-81) and the first check of isRetryable (B-209: such a
-// request is not retried): an error made before the request is sent says nothing about the Bot API, so gobreaker
+// isRequestBuildError is part of the breaker's IsExcluded rule (isBreakerExcluded, B-81) and the first check of
+// isRetryable (B-209: such a request is not retried): an error made before the request is sent says nothing about the Bot API, so gobreaker
 // counts it neither as a success nor as a failure. gobreaker asks it before isBreakerSuccess, so it wins also when the
 // error holds a context error or a Telegram API error. Only the error that doRequest returns itself is checked, not
 // its chain: an error from the HTTP client that holds the build error of an earlier request is not one.
@@ -957,14 +976,76 @@ func isRequestBuildError(err error) bool {
 	return ok
 }
 
+// callerEndedError marks an error from the HTTP client or from reading the response body that came back because the
+// caller's own context ended (B-194, owner decision D-011): the breaker excludes it (isBreakerExcluded), and
+// executeRaw removes the mark, so the caller gets the error doRequest made. It holds that error itself; the text is
+// made once.
+type callerEndedError struct{ err error }
+
+func (e *callerEndedError) Error() string { return e.err.Error() }
+func (e *callerEndedError) Unwrap() error { return e.err }
+
+// isBreakerExcluded is the breaker's IsExcluded rule: a request that was not built (B-81, isRequestBuildError) and a
+// request that the caller's own context ended (B-194, *callerEndedError) say nothing about the Bot API, so gobreaker
+// counts them neither as a success nor as a failure. gobreaker asks it before isBreakerSuccess. Only the error that
+// doRequest returns itself is checked, not its chain.
+func isBreakerExcluded(err error) bool {
+	if isRequestBuildError(err) {
+		return true
+	}
+	_, ok := err.(*callerEndedError) //nolint:errorlint // only the top level: doRequest returns the mark itself
+	return ok
+}
+
+// callerEnded reports whether err, returned by the HTTP client or by the response body read, came back because the
+// caller's own context ended (B-194): the context has ended and err's tree holds the context's own error value
+// (ctx.Err(); HTTP/2 returns it) or its cause (context.Cause; HTTP/1.1 returns it), compared with ==, not through an
+// Is method. So galigo's own timeout that fires first stays a failure even when the caller ends a moment later, also
+// when its error matches context.DeadlineExceeded through Is. Known limits are in docs/configuration.md.
+func callerEnded(ctx context.Context, err error) bool {
+	end := ctx.Err() // read first: a cancel after this only adds a match
+	if end == nil {
+		return false
+	}
+	return holdsErr(err, end) || holdsErr(err, context.Cause(ctx))
+}
+
+// holdsErr reports whether err's tree (Unwrap() error and Unwrap() []error) has a node == target. A panic while
+// comparing (two values of a type that cannot be compared) counts as no match.
+func holdsErr(err, target error) (found bool) {
+	defer func() {
+		if recover() != nil {
+			found = false
+		}
+	}()
+	for err != nil {
+		if err == target { //nolint:errorlint // identity on purpose: the caller's own value, not an Is match
+			return true
+		}
+		switch e := err.(type) { //nolint:errorlint // a manual tree walk
+		case interface{ Unwrap() error }:
+			err = e.Unwrap()
+		case interface{ Unwrap() []error }:
+			for _, child := range e.Unwrap() {
+				if holdsErr(child, target) {
+					return true
+				}
+			}
+			return false
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 // isBreakerSuccess determines if an error should count as a circuit breaker failure. It is not asked about an error
-// that isRequestBuildError excludes (a request that was not built).
-// Every other error returned inside the breaker counts as a failure (an API error whose code is not 4xx, network
-// and response envelope errors, a TLS handshake timeout, the HTTP/2 response-header timeout), except a
-// Telegram API error with a 4xx code, including 429, and an error that matches context cancel or deadline (also the
-// dial timeout and the HTTP/1.1 response-header timeout) and holds no Telegram API error: an API error in the chain
-// decides first. The code is the decoded API error_code, not the HTTP status.
-// 429 is rate pressure (self-inflicted), not service degradation — handle via retry_after.
+// that isBreakerExcluded excludes (a request that was not built, or one the caller's own context ended).
+// Every other error returned inside the breaker counts as a failure (an API error whose code is not 4xx, network and
+// response envelope errors, galigo's own timeouts: dial, TLS handshake, response header, RequestTimeout; and a context
+// error from a transport or a body reader while the caller's context is live), except a Telegram API error with a
+// 4xx code, including 429: an API error in the chain decides first. The code is the decoded API error_code, not the
+// HTTP status. 429 is rate pressure (self-inflicted), not service degradation — handle via retry_after.
 func isBreakerSuccess(err error) bool {
 	if err == nil {
 		return true
@@ -976,11 +1057,7 @@ func isBreakerSuccess(err error) bool {
 		// 5xx = server failure → trip breaker.
 		return apiErr.Code >= 400 && apiErr.Code < 500
 	}
-	// Context cancellation is not a service failure
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	// Every other error (network, response, a TLS handshake timeout) → breaker failure
+	// Every other error (network, response, a timeout of galigo's) → breaker failure
 	return false
 }
 

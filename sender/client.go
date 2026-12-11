@@ -1010,26 +1010,43 @@ func callerEnded(ctx context.Context, err error) bool {
 	return holdsErr(err, end, context.Cause(ctx))
 }
 
-// errWalkLimit is the most nodes holdsErr reads. An error tree has a few nodes; the limit ends a walk through an Unwrap
-// that never ends.
+// errWalkLimit is the most errors holdsErr compares. An error tree has a few errors; the limit ends a walk through an
+// Unwrap that never ends, and it bounds the walk's queue.
 const errWalkLimit = 1000
 
-// holdsErr reports whether err's tree (Unwrap() error and Unwrap() []error) has a node == one of targets. The walk is
-// breadth-first (every node of one depth before the next depth) and reads at most errWalkLimit nodes, so it always
-// ends: a branch that never ends does not hide a match in a later branch, and a match beyond the limit is not found.
+// holdsErr reports whether err's tree (Unwrap() error and Unwrap() []error) has an error == one of targets. It compares
+// err, then each child when it finds it, before it unwraps any of that child's siblings (breadth-first), so a match
+// among a node's children never waits on a sibling's Unwrap. It skips nil children and compares at most errWalkLimit
+// errors, so a branch that never ends does not hide a match in an earlier-found branch. It returns when every Unwrap it
+// calls returns: a panic in Unwrap counts as no children, but an Unwrap that never returns blocks the walk.
 func holdsErr(err error, targets ...error) bool {
+	if sameAsAny(err, targets) {
+		return true
+	}
 	queue := []error{err}
-	for n := 0; n < len(queue) && n < errWalkLimit; n++ {
-		node := queue[n]
-		if node == nil {
-			continue
-		}
-		for _, target := range targets {
-			if sameErr(node, target) {
+	for n := 0; n < len(queue); n++ {
+		for _, child := range errChildren(queue[n]) {
+			if child == nil {
+				continue
+			}
+			if len(queue) == errWalkLimit {
+				return false
+			}
+			if sameAsAny(child, targets) {
 				return true
 			}
+			queue = append(queue, child)
 		}
-		queue = append(queue, errChildren(node)...)
+	}
+	return false
+}
+
+// sameAsAny reports whether err == one of targets (sameErr).
+func sameAsAny(err error, targets []error) bool {
+	for _, target := range targets {
+		if sameErr(err, target) {
+			return true
+		}
 	}
 	return false
 }

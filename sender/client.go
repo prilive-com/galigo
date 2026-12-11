@@ -1010,31 +1010,44 @@ func callerEnded(ctx context.Context, err error) bool {
 	return holdsErr(err, end, context.Cause(ctx))
 }
 
-// holdsErr reports whether err's tree (Unwrap() error and Unwrap() []error) has a node == one of targets. Each node is
-// compared with every target before the walk goes below it, so the walk stops at the first match: a target whose own
-// tree never ends (an Unwrap that returns itself) is not walked into.
+// errWalkLimit is the most nodes holdsErr reads. An error tree has a few nodes; the limit ends a walk through an Unwrap
+// that never ends.
+const errWalkLimit = 1000
+
+// holdsErr reports whether err's tree (Unwrap() error and Unwrap() []error) has a node == one of targets. The walk is
+// breadth-first (every node of one depth before the next depth) and reads at most errWalkLimit nodes, so it always
+// ends: a branch that never ends does not hide a match in a later branch, and a match beyond the limit is not found.
 func holdsErr(err error, targets ...error) bool {
-	for err != nil {
+	queue := []error{err}
+	for n := 0; n < len(queue) && n < errWalkLimit; n++ {
+		node := queue[n]
+		if node == nil {
+			continue
+		}
 		for _, target := range targets {
-			if sameErr(err, target) {
+			if sameErr(node, target) {
 				return true
 			}
 		}
-		switch e := err.(type) { //nolint:errorlint // a manual tree walk
-		case interface{ Unwrap() error }:
-			err = e.Unwrap()
-		case interface{ Unwrap() []error }:
-			for _, child := range e.Unwrap() {
-				if holdsErr(child, targets...) {
-					return true
-				}
-			}
-			return false
-		default:
-			return false
-		}
+		queue = append(queue, errChildren(node)...)
 	}
 	return false
+}
+
+// errChildren returns err's children: Unwrap() error or Unwrap() []error. A panic in Unwrap counts as no children.
+func errChildren(err error) (children []error) {
+	defer func() {
+		if recover() != nil {
+			children = nil
+		}
+	}()
+	switch e := err.(type) { //nolint:errorlint // a manual tree walk
+	case interface{ Unwrap() error }:
+		return []error{e.Unwrap()}
+	case interface{ Unwrap() []error }:
+		return e.Unwrap()
+	}
+	return nil
 }
 
 // sameErr reports a == b. A panic (two values of one type that cannot be compared) counts as false.

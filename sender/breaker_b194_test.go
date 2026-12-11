@@ -85,8 +85,7 @@ type b194Srv struct {
 	entered chan struct{}
 	release chan struct{}
 	hits    atomic.Int32
-	proto   atomic.Int32
-	mu      sync.Mutex
+	proto   atomic.Int64
 	step    func(w http.ResponseWriter, r *http.Request, s *b194Srv)
 }
 
@@ -98,11 +97,8 @@ func newB194Srv(t *testing.T, tlsOn, h2 bool, step func(w http.ResponseWriter, r
 	s.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		s.hits.Add(1)
-		s.proto.Store(int32(r.ProtoMajor))
-		s.mu.Lock()
-		f := s.step
-		s.mu.Unlock()
-		f(w, r, s)
+		s.proto.Store(int64(r.ProtoMajor))
+		s.step(w, r, s)
 	}))
 	if tlsOn {
 		s.srv.EnableHTTP2 = h2
@@ -113,12 +109,6 @@ func newB194Srv(t *testing.T, tlsOn, h2 bool, step func(w http.ResponseWriter, r
 	t.Cleanup(s.srv.Close)
 	t.Cleanup(func() { close(s.release) })
 	return s
-}
-
-func (s *b194Srv) setStep(f func(w http.ResponseWriter, r *http.Request, s *b194Srv)) {
-	s.mu.Lock()
-	s.step = f
-	s.mu.Unlock()
 }
 
 // client returns an HTTP client for a TLS server: its transport is the server's own, cloned, with HTTP/2 allowed as in
@@ -355,7 +345,7 @@ func b194Site(t *testing.T, err error, site string) {
 
 func b194Proto(t *testing.T, s *b194Srv, h2 bool) {
 	t.Helper()
-	want := int32(1)
+	want := int64(1)
 	if h2 {
 		want = 2
 	}
@@ -457,7 +447,6 @@ func TestB194LiveAPIReply(t *testing.T) {
 type b194End struct {
 	name     string
 	make     func() (context.Context, func(), func())
-	h1Cause  func(ctx context.Context) error
 	wantH1   gobreaker.Counts
 	wantH2   gobreaker.Counts
 	deadline bool

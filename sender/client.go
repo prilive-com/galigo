@@ -637,9 +637,8 @@ func (c *Client) sendPhotoOnce(ctx context.Context, req SendPhotoRequest) (*tg.M
 // request (open, or half-open at its probe limit), no request is sent and the error is tg.ErrCircuitOpen with
 // gobreaker's sentinel in the chain (B-212). Only a refusal is the sentinel itself: doRequest returns a
 // *requestBuildError, a fmt.Errorf("...: %w") wrapper (executeRaw removes the B-194 mark from it), ErrResponseTooLarge
-// or a *tg.APIError, and the limiters return
-// their own error or ctx.Err() (Canceled or DeadlineExceeded). Any other error is returned as it is, even if it holds
-// a sentinel.
+// or a *tg.APIError, and the limiters return their own error or ctx.Err() (Canceled or DeadlineExceeded). Any other
+// error is returned as it is, even if it holds a sentinel.
 func (c *Client) executeRequest(ctx context.Context, method string, payload any, chatIDs ...string) (*apiResponse, error) {
 	resp, err := c.executeRaw(ctx, method, payload, chatIDs...)
 	if err == gobreaker.ErrOpenState || err == gobreaker.ErrTooManyRequests { //nolint:errorlint // identity: a refusal, not a cause
@@ -967,10 +966,11 @@ func (e *requestBuildError) Error() string { return e.err.Error() }
 func (e *requestBuildError) Unwrap() error { return errors.Unwrap(e.err) }
 
 // isRequestBuildError is part of the breaker's IsExcluded rule (isBreakerExcluded, B-81) and the first check of
-// isRetryable (B-209: such a request is not retried): an error made before the request is sent says nothing about the Bot API, so gobreaker
-// counts it neither as a success nor as a failure. gobreaker asks it before isBreakerSuccess, so it wins also when the
-// error holds a context error or a Telegram API error. Only the error that doRequest returns itself is checked, not
-// its chain: an error from the HTTP client that holds the build error of an earlier request is not one.
+// isRetryable (B-209: such a request is not retried): an error made before the request is sent says nothing about the
+// Bot API, so gobreaker counts it neither as a success nor as a failure. gobreaker asks it before isBreakerSuccess, so
+// it wins also when the error holds a context error or a Telegram API error. Only the error that doRequest returns
+// itself is checked, not its chain: an error from the HTTP client that holds the build error of an earlier request is
+// not one.
 func isRequestBuildError(err error) bool {
 	_, ok := err.(*requestBuildError) //nolint:errorlint // only the top level: doRequest returns the marker itself
 	return ok
@@ -1007,27 +1007,25 @@ func callerEnded(ctx context.Context, err error) bool {
 	if end == nil {
 		return false
 	}
-	return holdsErr(err, end) || holdsErr(err, context.Cause(ctx))
+	return holdsErr(err, end, context.Cause(ctx))
 }
 
-// holdsErr reports whether err's tree (Unwrap() error and Unwrap() []error) has a node == target. A panic while
-// comparing (two values of a type that cannot be compared) counts as no match.
-func holdsErr(err, target error) (found bool) {
-	defer func() {
-		if recover() != nil {
-			found = false
-		}
-	}()
+// holdsErr reports whether err's tree (Unwrap() error and Unwrap() []error) has a node == one of targets. Each node is
+// compared with every target before the walk goes below it, so the walk stops at the first match: a target whose own
+// tree never ends (an Unwrap that returns itself) is not walked into.
+func holdsErr(err error, targets ...error) bool {
 	for err != nil {
-		if err == target { //nolint:errorlint // identity on purpose: the caller's own value, not an Is match
-			return true
+		for _, target := range targets {
+			if sameErr(err, target) {
+				return true
+			}
 		}
 		switch e := err.(type) { //nolint:errorlint // a manual tree walk
 		case interface{ Unwrap() error }:
 			err = e.Unwrap()
 		case interface{ Unwrap() []error }:
 			for _, child := range e.Unwrap() {
-				if holdsErr(child, target) {
+				if holdsErr(child, targets...) {
 					return true
 				}
 			}
@@ -1037,6 +1035,16 @@ func holdsErr(err, target error) (found bool) {
 		}
 	}
 	return false
+}
+
+// sameErr reports a == b. A panic (two values of one type that cannot be compared) counts as false.
+func sameErr(a, b error) (same bool) {
+	defer func() {
+		if recover() != nil {
+			same = false
+		}
+	}()
+	return a == b //nolint:errorlint // identity on purpose: the caller's own value, not an Is match
 }
 
 // isBreakerSuccess determines if an error should count as a circuit breaker failure. It is not asked about an error

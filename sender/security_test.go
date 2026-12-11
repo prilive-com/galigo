@@ -89,10 +89,11 @@ func TestBreakerSuccess_NetworkErrorIsFailure(t *testing.T) {
 	assert.False(t, isBreakerSuccess(err))
 }
 
-func TestBreakerSuccess_ContextCancelIsSuccess(t *testing.T) {
-	// Context cancellation should NOT trip the breaker
-	assert.True(t, isBreakerSuccess(context.Canceled))
-	assert.True(t, isBreakerSuccess(context.DeadlineExceeded))
+func TestBreakerSuccess_BareContextErrorIsFailure(t *testing.T) {
+	// B-194 (D-011): a bare context error is a failure. The caller's own end is not counted, but that is decided by the
+	// breaker's IsExcluded rule on the mark doRequest makes, not here.
+	assert.False(t, isBreakerSuccess(context.Canceled))
+	assert.False(t, isBreakerSuccess(context.DeadlineExceeded))
 }
 
 func TestNoTokenInErrors_MalformedBaseURL(t *testing.T) {

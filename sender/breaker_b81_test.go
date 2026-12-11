@@ -84,8 +84,8 @@ func b81Client(t *testing.T, ctor, baseURL string, s sender.CircuitBreakerSettin
 }
 
 // b81CtxMarkup is a reply markup whose JSON encoding fails with a context error (context.Canceled, or
-// context.DeadlineExceeded when deadline is set): a build error that also matches isBreakerSuccess's context rule. The
-// exclusion is decided first (gobreaker checks IsExcluded before IsSuccessful).
+// context.DeadlineExceeded when deadline is set): a build error that holds a context error. The exclusion is decided
+// first (gobreaker checks IsExcluded before IsSuccessful); since B-194 a bare context error would be a failure.
 type b81CtxMarkup struct{ deadline bool }
 
 func (m b81CtxMarkup) MarshalJSON() ([]byte, error) {
@@ -361,7 +361,7 @@ func b81BuildErr(t *testing.T) error {
 // from Do; B-81 does not mark it, PLAN §5), and an error from Do whose chain holds the build error of an earlier request
 // (only the error doRequest returns itself is a build error). Two of them open the breaker of b81Settings, and the next
 // call is refused. The rows call GetMe, except encode (SendPhoto; FromReader is single use, so each call gets a new
-// reader).
+// reader). Every row's context stays live, so B-194's caller-end exclusion does not apply.
 func TestB81AfterSendCounts(t *testing.T) {
 	ctx := context.Background()
 	joined := errors.Join(io.ErrUnexpectedEOF, b81BuildErr(t))
@@ -425,10 +425,11 @@ func TestB81AfterSendCounts(t *testing.T) {
 	}
 }
 
-// A context cancel or deadline that comes back after the request was handed to the HTTP client counts as a success, as
-// before B-81, not as an exclusion: a deadline from Do and a cancel while the response body is read. gobreaker asks
-// IsExcluded first, so a rule there that also took context errors would turn both into exclusions. The third call (a
-// transport error) is the first failure, and ReadyToTrip sees the two successes.
+// A context error that comes back after the request was handed to the HTTP client, while the caller's own context is
+// still live, is a breaker failure (B-194, owner decision D-011: only the caller's own end is not counted): a deadline
+// from Do and a cancel while the response body is read, here from the transport, not from the caller. gobreaker asks
+// IsExcluded first; B-81's build-error rule must not take them. The recorder never trips, so all five calls are
+// counted and ReadyToTrip sees each failure.
 func TestB81AfterSendContext(t *testing.T) {
 	for _, ctor := range []string{"new", "config"} {
 		t.Run(ctor, func(t *testing.T) {
@@ -452,17 +453,24 @@ func TestB81AfterSendContext(t *testing.T) {
 				}
 			})
 			var trips b81Trips
-			c := b81Client(t, ctor, testutil.NewMockServer(t).BaseURL(), b81Settings(&trips),
-				sender.WithHTTPClient(&http.Client{Transport: rt}))
+			s := testutil.CircuitBreakerNeverTrip()
+			s.ReadyToTrip = func(c gobreaker.Counts) bool {
+				trips.mu.Lock()
+				trips.seen = append(trips.seen, c)
+				trips.mu.Unlock()
+				return false
+			}
+			c := b81Client(t, ctor, testutil.NewMockServer(t).BaseURL(), s, sender.WithHTTPClient(&http.Client{Transport: rt}))
 			for i, prefix := range []string{"request failed: ", "request failed: ", "failed to read response: ",
 				"failed to read response: ", "request failed: "} {
 				_, err := c.GetMe(context.Background())
 				require.Error(t, err, "call %d", i+1)
 				assert.True(t, strings.HasPrefix(err.Error(), prefix), "call %d: %v", i+1, err)
 			}
-			assert.Equal(t, []gobreaker.Counts{{Requests: 5, TotalSuccesses: 4, TotalFailures: 1, ConsecutiveFailures: 1}},
-				trips.get(), "the four context errors (deadline and cancel, from Do and from the body read) are successes, "+
-					"not exclusions")
+			seen := trips.get()
+			require.Len(t, seen, 5, "each call is a failure, so ReadyToTrip runs after each")
+			assert.Equal(t, gobreaker.Counts{Requests: 5, TotalFailures: 5, ConsecutiveFailures: 5}, seen[4],
+				"the four context errors from the transport (the caller's context is live) are failures, not exclusions")
 		})
 	}
 }

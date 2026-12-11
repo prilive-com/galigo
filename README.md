@@ -12,7 +12,7 @@ galigo is designed for high-load environments where reliability matters. Unlike 
 
 ## Features
 
-- **Resilient** — Circuit breakers prevent cascading failures; the sender's does not trip on Telegram API errors with a 4xx code or on requests that were not built, the polling client's does not count a `getUpdates` transport error that comes back after the context given to `Start` ended, and the webhook handler's ignores bad requests
+- **Resilient** — Circuit breakers prevent cascading failures; the sender's trips on its own timeouts but not on Telegram API errors with a 4xx code, on requests that were not built, or on requests that your context ended, the polling client's does not count a `getUpdates` transport error that comes back after the context given to `Start` ended, and the webhook handler's ignores bad requests
 - **Respectful** — Smart rate limiting with per-chat and global limits; `SendMessage` and `SendPhoto` retry a 429, up to `MaxRetries` times, after its `retry_after` (or the backoff wait when it has none)
 - **Secure** — fmt and slog redact the bot token, the webhook secret and the client and config types that hold them, and fmt and slog's text handler redact the payment `ProviderToken` of the invoice requests (JSON still sends it); errors from `http.NewRequestWithContext` and `http.Client.Do` are scrubbed of the token (some paths still print a secret: see [SECURITY.md](.github/SECURITY.md)); TLS 1.2+ enforced
 - **Broad** — most of the Telegram Bot API up to 10.5, including Stars, Gifts, Business, and Forum Topics
@@ -274,10 +274,11 @@ poller.Start(ctx)
 
 Prevents cascading failures when Telegram is unavailable. The sender's breaker:
 
-- Opens after 50% failure rate (minimum 3 requests, not counting requests that were not built, in a 60s window)
+- Opens after 50% failure rate (minimum 3 requests, not counting requests that were not built or that your context ended, in a 60s window)
 - Half-open state after 30s timeout
 - A request that was not built (for example its payload does not encode, an upload reader is nil, or the request URL does not parse) is neither a success nor a failure, also when its error holds a context error or a Telegram API error. An error that comes back from the HTTP client, or from reading the response (for example an unknown URL scheme, or an upload reader that fails while the request body is sent), is not in this rule: the rules below decide it
-- Telegram API errors with any code that is not 4xx (for example 5xx), network errors and response envelope errors trip the breaker (a Telegram API error in the error chain decides first); any other error that matches context cancel or deadline does not (your context, `RequestTimeout`, the default client's dial timeout, and its response-header timeout over HTTP/1.1 only; over HTTP/2 that timeout trips)
+- A request that your context ended (cancel or deadline, with or without a cause) is also neither a success nor a failure, also when its error or your cause holds a Telegram API error: the error from the HTTP client or from reading the response must hold your context's own error or cause, and your context must have ended when the error came back. galigo's own timeouts are not in this rule
+- Then a Telegram API error in the error chain decides: any code that is not 4xx (for example 5xx) trips the breaker. Every other error trips it too: network errors, response envelope errors, and galigo's own timeouts (`RequestTimeout`, the default client's dial, TLS handshake and response-header timeouts), also when they match `context.DeadlineExceeded`. If your context's deadline ends before all of galigo's timeouts, a hanging Telegram ends your context first, so the breaker does not open. A deadline shorter than `RequestTimeout` alone is not enough for that: with the default client, its 10 s dial, TLS handshake and response-header timeouts can still fire first (a failure). To make galigo time out first: with `sender.NewFromConfig` and its built-in client, set `Config.RequestTimeout` (`REQUEST_TIMEOUT` in `sender.LoadConfig`) below your deadline; with `WithHTTPClient`, set your client's `Timeout` and its transport's timeouts. `galigo.New` and `sender.New` have no timeout setting: their built-in client uses a 30 s `RequestTimeout`. Limits are in [docs/configuration.md](docs/configuration.md)
 - Telegram API errors with a 4xx code never trip — prevents self-inflicted outages
 
 The polling client's breaker (`receiver.NewPollingClient`, settings from `receiver.Config`):

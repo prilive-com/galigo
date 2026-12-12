@@ -172,7 +172,7 @@ func WithRetries(max int) Option {
 // instead.
 func WithRequestTimeout(d time.Duration) Option {
 	return func(c *Client) {
-		// B-228 red stub: the body comes in the fix commit.
+		c.config.RequestTimeout = d
 	}
 }
 

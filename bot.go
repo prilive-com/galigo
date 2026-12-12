@@ -113,7 +113,7 @@ func WithRetries(max int) Option {
 // limit is not retried, and it counts as a breaker failure. It does not change the receiver.
 func WithRequestTimeout(d time.Duration) Option {
 	return func(c *botConfig) {
-		// B-228 red stub: the body comes in the fix commit.
+		c.senderConfig.RequestTimeout = d
 	}
 }
 

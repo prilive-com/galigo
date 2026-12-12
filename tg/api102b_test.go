@@ -132,7 +132,8 @@ func TestAPI102B_ZeroEncode(t *testing.T) {
 }
 
 // T-shape: each planned field exists with its type and tag, is not embedded, and the holders have exactly the
-// planned number of fields (Message 62 at B-48b1, 69 at B-48c2, 70 at B-83; ReplyParameters 8 + 1; BotCommand 2 + 1).
+// planned number of fields (Message 62 at B-48b1, 69 at B-48c2, 70 at B-83, 72 at B-67; ReplyParameters 8 + 1;
+// BotCommand 2 + 1).
 func TestAPI102B_Shapes(t *testing.T) {
 	for _, tc := range []struct {
 		v               any
@@ -157,7 +158,7 @@ func TestAPI102B_Shapes(t *testing.T) {
 	for _, tc := range []struct {
 		v    any
 		want int
-	}{{tg.BotCommand{}, 3}, {tg.ReplyParameters{}, 10}, {tg.Message{}, 75 /* B-65 65d: Message.CommunityChatJoined; B-65 65e: Message.Widget; B-65 65h: Message.TonWalletTransfer; B-143b: Message.WriteAccessAllowed */}} {
+	}{{tg.BotCommand{}, 3}, {tg.ReplyParameters{}, 10}, {tg.Message{}, 72 /* B-65 65d: Message.CommunityChatJoined; B-65 65e: Message.Widget; B-65 65h: Message.TonWalletTransfer; B-143b: Message.WriteAccessAllowed; B-67: minus ForwardFrom, ForwardFromChat, ForwardDate */}} {
 		t.Run(fmt.Sprintf("NumField %T", tc.v), func(t *testing.T) {
 			assert.Equal(t, tc.want, reflect.TypeOf(tc.v).NumField())
 		})

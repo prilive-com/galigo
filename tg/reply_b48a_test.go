@@ -1,6 +1,7 @@
 package tg_test
 
 import (
+	"encoding/json"
 	"reflect"
 	"sort"
 	"strings"
@@ -57,8 +58,8 @@ const (
 	b48aMsgBase    = `{"message_id":1001,"date":1700000000,"chat":{"id":-1001234567890,"type":"supergroup","title":"Test Chat"}`
 	b48aMsgForward = b48aMsgBase + `,"forward_origin":` + b48aOriginUser + `}`
 	b48aMsgQuote   = b48aMsgBase + `,"reply_to_message":{"message_id":1000,"date":1700000000,"chat":{"id":-1001234567890,"type":"supergroup","title":"Test Chat"},"text":"the source text"},"quote":` + b48aQuote + `}`
-	// The server still sends the old forward keys beside forward_origin; only keys galigo's Message has are
-	// used (the server also sends forward_from_message_id and forward_signature for a channel, which Message lacks).
+	// The server still sends the old forward keys beside forward_origin. Message has none of them since B-67, so a
+	// plain decode drops them (the server also sends forward_from_message_id and forward_signature for a channel).
 	b48aMsgOldUser    = b48aMsgBase + `,"forward_from":{"id":5000000001,"is_bot":true,"first_name":"Bot"},"forward_date":4102444800,"forward_origin":` + b48aOriginUser + `}`
 	b48aMsgOldChannel = b48aMsgBase + `,"forward_from_chat":{"id":-1009876543210,"type":"channel","title":"C"},"forward_date":4102444803,"forward_origin":` + b48aOriginChannel + `}`
 	b48aMsgExternal   = b48aMsgBase + `,"external_reply":{"origin":` + b48aOriginChannel + `,"chat":{"id":-1009876543210,"type":"channel","title":"C"},"message_id":77,"photo":[{"file_id":"ph","file_unique_id":"phu","width":2,"height":2}]}}`
@@ -274,8 +275,8 @@ func TestB48A_ExternalFull(t *testing.T) {
 	assert.JSONEq(t, b48aOriginChannel, string(keys["origin"]))
 }
 
-// T-msg-1..5: the three Message holders decode from server-shaped messages; the other holders and the old forward
-// fields stay empty; the message re-encodes to the input.
+// T-msg-1..5: the three Message holders decode from server-shaped messages; the other holders stay empty; the
+// message re-encodes to the input (T-msg-4/5: to the input minus the old forward keys, which Message lacks since B-67).
 func TestB48A_MessageFields(t *testing.T) {
 	t.Run("forward_origin", func(t *testing.T) {
 		var m tg.Message
@@ -286,9 +287,6 @@ func TestB48A_MessageFields(t *testing.T) {
 		assert.Equal(t, int64(5000000001), m.ForwardOrigin.SenderUser.ID)
 		assert.Nil(t, m.ExternalReply)
 		assert.Nil(t, m.Quote)
-		assert.Nil(t, m.ForwardFrom)
-		assert.Nil(t, m.ForwardFromChat)
-		assert.Equal(t, int64(0), m.ForwardDate)
 		assert.JSONEq(t, b48aMsgForward, api102aMarshal(t, m))
 	})
 	t.Run("quote", func(t *testing.T) {
@@ -303,29 +301,23 @@ func TestB48A_MessageFields(t *testing.T) {
 		assert.Nil(t, m.ExternalReply)
 		assert.JSONEq(t, b48aMsgQuote, api102aMarshal(t, m))
 	})
-	t.Run("old_forward_user", func(t *testing.T) { // T-msg-4: the old keys still decode beside forward_origin (AC2)
+	t.Run("old_forward_user", func(t *testing.T) { // T-msg-4: plain decode drops the old keys beside forward_origin (B-67 AC2)
 		var m tg.Message
-		require.NoError(t, api96Strict(t, []byte(b48aMsgOldUser), &m))
-		require.NotNil(t, m.ForwardFrom)
-		assert.Equal(t, int64(5000000001), m.ForwardFrom.ID)
-		assert.Nil(t, m.ForwardFromChat)
-		assert.Equal(t, int64(4102444800), m.ForwardDate)
+		require.NoError(t, json.Unmarshal([]byte(b48aMsgOldUser), &m))
 		require.NotNil(t, m.ForwardOrigin)
 		assert.Equal(t, "user", m.ForwardOrigin.Type)
-		assert.JSONEq(t, b48aMsgOldUser, api102aMarshal(t, m))
+		require.NotNil(t, m.ForwardOrigin.SenderUser)
+		assert.Equal(t, int64(5000000001), m.ForwardOrigin.SenderUser.ID)
+		assert.JSONEq(t, b48aMsgForward, api102aMarshal(t, m))
 	})
 	t.Run("old_forward_channel", func(t *testing.T) { // T-msg-5
 		var m tg.Message
-		require.NoError(t, api96Strict(t, []byte(b48aMsgOldChannel), &m))
-		require.NotNil(t, m.ForwardFromChat)
-		assert.Equal(t, int64(-1009876543210), m.ForwardFromChat.ID)
-		assert.Equal(t, "channel", m.ForwardFromChat.Type)
-		assert.Nil(t, m.ForwardFrom)
-		assert.Equal(t, int64(4102444803), m.ForwardDate)
+		require.NoError(t, json.Unmarshal([]byte(b48aMsgOldChannel), &m))
 		require.NotNil(t, m.ForwardOrigin)
+		assert.Equal(t, "channel", m.ForwardOrigin.Type)
 		require.NotNil(t, m.ForwardOrigin.Chat)
 		assert.Equal(t, int64(-1009876543210), m.ForwardOrigin.Chat.ID)
-		assert.JSONEq(t, b48aMsgOldChannel, api102aMarshal(t, m))
+		assert.JSONEq(t, b48aMsgBase+`,"forward_origin":`+b48aOriginChannel+`}`, api102aMarshal(t, m))
 	})
 	t.Run("external_reply", func(t *testing.T) {
 		var m tg.Message
@@ -458,7 +450,7 @@ func TestB48A_Shapes(t *testing.T) {
 			row
 			after string // PLAN D5: the field the holder follows
 		}{
-			{row{"ForwardOrigin", "*tg.MessageOrigin", "forward_origin,omitempty"}, "ForwardDate"},
+			{row{"ForwardOrigin", "*tg.MessageOrigin", "forward_origin,omitempty"}, "Chat"}, // B-67: was after ForwardDate
 			{row{"ExternalReply", "*tg.ExternalReplyInfo", "external_reply,omitempty"}, "ReplyToMessage"},
 			{row{"Quote", "*tg.TextQuote", "quote,omitempty"}, "ExternalReply"},
 		} {

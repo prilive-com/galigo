@@ -14,7 +14,9 @@ type InlineKeyboardMarkup struct {
 	ForceReply bool `json:"force_reply,omitempty"`
 }
 
-// InlineKeyboardButton represents a button in an inline keyboard.
+// InlineKeyboardButton represents a button in an inline keyboard. SwitchInlineQuery and SwitchInlineQueryCurrentChat
+// are pointers: the query may be empty, so a pointer to "" is that kind with an empty query, and nil is not that kind.
+// BtnSwitch and BtnSwitchCurrent set them.
 type InlineKeyboardButton struct {
 	Text                         string                       `json:"text"`
 	IconCustomEmojiID            string                       `json:"icon_custom_emoji_id,omitempty"` // 9.4
@@ -23,8 +25,8 @@ type InlineKeyboardButton struct {
 	CallbackData                 string                       `json:"callback_data,omitempty"`
 	WebApp                       *WebAppInfo                  `json:"web_app,omitempty"`
 	LoginURL                     *LoginURL                    `json:"login_url,omitempty"`
-	SwitchInlineQuery            string                       `json:"switch_inline_query,omitempty"`
-	SwitchInlineQueryCurrentChat string                       `json:"switch_inline_query_current_chat,omitempty"`
+	SwitchInlineQuery            *string                      `json:"switch_inline_query,omitempty"`
+	SwitchInlineQueryCurrentChat *string                      `json:"switch_inline_query_current_chat,omitempty"`
 	SwitchInlineQueryChosenChat  *SwitchInlineQueryChosenChat `json:"switch_inline_query_chosen_chat,omitempty"`
 	Pay                          bool                         `json:"pay,omitempty"`
 	// Disabled (Bot API 10.3) makes the button do nothing. Observed 2026-11-20: with CallbackData also set, the
@@ -102,14 +104,15 @@ func BtnWebApp(text, url string) InlineKeyboardButton {
 	return InlineKeyboardButton{Text: text, WebApp: &WebAppInfo{URL: url}}
 }
 
-// BtnSwitch creates an inline query switch button.
+// BtnSwitch creates an inline query switch button. An empty query inserts only the bot's username.
 func BtnSwitch(text, query string) InlineKeyboardButton {
-	return InlineKeyboardButton{Text: text, SwitchInlineQuery: query}
+	return InlineKeyboardButton{Text: text, SwitchInlineQuery: &query}
 }
 
-// BtnSwitchCurrent creates an inline query switch button for current chat.
+// BtnSwitchCurrent creates an inline query switch button for current chat. An empty query inserts only the bot's
+// username.
 func BtnSwitchCurrent(text, query string) InlineKeyboardButton {
-	return InlineKeyboardButton{Text: text, SwitchInlineQueryCurrentChat: query}
+	return InlineKeyboardButton{Text: text, SwitchInlineQueryCurrentChat: &query}
 }
 
 // BtnLogin creates a login URL button.

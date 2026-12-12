@@ -163,6 +163,19 @@ func WithRetries(max int) Option {
 	}
 }
 
+// WithRequestTimeout sets Config.RequestTimeout, the built-in HTTP client's Timeout: one time limit for one HTTP
+// call, from connecting and sending the request (an upload too) to reading the whole response. Use a positive value;
+// 0 turns the limit off. New starts from 30 s; NewFromConfig from cfg.RequestTimeout. The built-in client's 10 s
+// dial, TLS handshake and response-header timeouts still apply and can end a request first. An upload whose reader
+// blocks can keep the call from returning until that reader returns. A request that hits the limit is not retried,
+// and it counts as a breaker failure. It has no effect with a non-nil WithHTTPClient: set that client's Timeout
+// instead.
+func WithRequestTimeout(d time.Duration) Option {
+	return func(c *Client) {
+		// B-228 red stub: the body comes in the fix commit.
+	}
+}
+
 // WithBaseURL sets the API base URL (useful for testing).
 func WithBaseURL(url string) Option {
 	return func(c *Client) {

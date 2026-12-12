@@ -30,7 +30,7 @@ This document covers the configuration options, built-in resilience features, an
 |--------|---------|-------|
 | `WithBaseURL(url)` | `WithBaseURL(ts.URL)` | Custom API base URL (for httptest mocking) |
 | `WithHTTPClient(client)` | `WithHTTPClient(customClient)` | Custom HTTP client with custom timeouts |
-| `WithRequestTimeout(d)` | `WithRequestTimeout(5 * time.Second)` | Time limit of one HTTP call with the built-in client, from connecting to reading the whole response (default 30 s; 0 turns it off). In `sender` and in `galigo` (`galigo.WithRequestTimeout`, for the Bot's sender). `WithHTTPClient` is a `sender` option only: with it, set your client's `Timeout` |
+| `WithRequestTimeout(d)` | `WithRequestTimeout(5 * time.Second)` | Time limit of one HTTP call with the built-in client, from connecting to reading the whole response (default 30 s; `sender.NewFromConfig` starts from `cfg.RequestTimeout`; 0 turns it off). In `sender` and in `galigo` (`galigo.WithRequestTimeout`, for the Bot's sender). `WithHTTPClient` is a `sender` option only: with it, set your client's `Timeout` |
 | `WithCircuitBreakerSettings(s)` | See below | Override default circuit breaker configuration |
 | `WithSleeper(s)` | `WithSleeper(mockSleeper)` | Custom sleeper for testing retry timing |
 

@@ -193,7 +193,9 @@ func TestB228T2NoHeaders(t *testing.T) {
 
 func TestB228T3StalledBody(t *testing.T) {
 	s := newB194Srv(t, false, false, b194HeadersThenStall)
-	c := b228New(t, "new", s.srv.URL, WithRequestTimeout(b228Short), WithCircuitBreakerSettings(b194NeverTrip()))
+	// 1 s, not b228Short: the headers must arrive before the limit fires, also on a slow runner (c3 O-C3-01); the
+	// 2 s bound still separates it from the 10 s limits and the guard.
+	c := b228New(t, "new", s.srv.URL, WithRequestTimeout(time.Second), WithCircuitBreakerSettings(b194NeverTrip()))
 	ctx := b228Guarded(t)
 	start := time.Now()
 	err := b194Call(t, c, ctx)

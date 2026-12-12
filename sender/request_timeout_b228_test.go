@@ -280,16 +280,17 @@ func TestB228T4bBlockedReader(t *testing.T) {
 		_, _ = io.WriteString(w, `{"ok":true,"result":{"message_id":1,"date":1,"chat":{"id":1,"type":"private"}}}`)
 	}))
 	t.Cleanup(srv.Close)
-	c := b228New(t, "new", srv.URL, WithRequestTimeout(b228Short))
+	// b228Opt leaves time for the connection to start before the limit fires; the reader blocks past the limit.
+	c := b228New(t, "new", srv.URL, WithRequestTimeout(b228Opt))
 	ctx := b228Guarded(t)
 	start := time.Now()
-	rd := &b228SlowReader{d: time.Second}
+	rd := &b228SlowReader{d: 3 * time.Second}
 	_, err := c.SendDocument(ctx, SendDocumentRequest{ChatID: int64(1), Document: FromReader(rd, "b228.bin")})
 	elapsed := time.Since(start)
 	assert.True(t, rd.entered.Load(), "the reader entered the slow read")
 	assert.True(t, rd.exited.Load(), "the call returned after the reader returned")
-	assert.GreaterOrEqual(t, elapsed, time.Second, "the call waited for the reader")
-	assert.Less(t, elapsed, 5*time.Second)
+	assert.GreaterOrEqual(t, elapsed, 3*time.Second, "the call waited for the reader")
+	assert.Less(t, elapsed, 8*time.Second)
 	require.Error(t, err, "the option's limit ended the call")
 	assert.Contains(t, err.Error(), "Client.Timeout")
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/prilive-com/galigo/internal/scrub"
 	"github.com/prilive-com/galigo/internal/validate"
@@ -102,6 +103,17 @@ func WithLogger(logger *slog.Logger) Option {
 func WithRetries(max int) Option {
 	return func(c *botConfig) {
 		c.senderConfig.MaxRetries = max
+	}
+}
+
+// WithRequestTimeout sets the time limit of one HTTP call the Bot's sender makes (sender.WithRequestTimeout: from
+// connecting and sending the request, an upload too, to reading the whole response). Use a positive value; 0 turns
+// the limit off. The default is 30 s. The 10 s dial, TLS handshake and response-header timeouts still apply. An
+// upload whose reader blocks can keep the call from returning until that reader returns. A request that hits the
+// limit is not retried, and it counts as a breaker failure. It does not change the receiver.
+func WithRequestTimeout(d time.Duration) Option {
+	return func(c *botConfig) {
+		c.senderConfig.RequestTimeout = d
 	}
 }
 
